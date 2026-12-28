@@ -122,6 +122,7 @@ class PlannerTest {
     fun previewEditsMoveAndRename() {
         val target = Planner.rebuild(phone, categoryOf, nameOf)
         val edited = Planner.edit(
+            phone,
             target,
             moves = mapOf("Notion" to "finance", "Minecraft" to null),
             renames = mapOf("finance" to "돈", "work" to "  "),
@@ -142,23 +143,51 @@ class PlannerTest {
             loose = listOf("Tidy"),
         )
         val proposed = Planner.keepFolders(current, categoryOf, nameOf)
-        val untouched = Planner.edit(proposed, emptyMap(), emptyMap())
+        val untouched = Planner.edit(current, proposed, emptyMap(), emptyMap())
         assertEquals(current, untouched)
         assertEquals(emptyList<Step>(), Planner.steps(current, untouched))
 
         // Edits elsewhere, or picking the folder the app is already in, don't dissolve it either.
-        val moved = Planner.edit(proposed, mapOf("Tidy" to "게임", "토스" to "돈"), emptyMap())
+        val moved = Planner.edit(current, proposed, mapOf("Tidy" to "게임", "토스" to "돈"), emptyMap())
         assertEquals(listOf(Step.AddToFolder(listOf("Tidy"), "게임")), Planner.steps(current, moved))
+    }
+
+    @Test
+    fun takingBackTidysAdditionLeavesTheUsersOneAppFolderAlone() {
+        val current = DrawerLayout(
+            folders = listOf(DrawerFolder("돈", listOf("토스")), DrawerFolder("게임", listOf("브롤스타즈", "Minecraft"))),
+            loose = listOf("KB Pay", "Tidy"),
+        )
+        val proposed = Planner.keepFolders(current, categoryOf, nameOf)
+        assertEquals(listOf("토스", "KB Pay"), proposed.folder("돈")!!.apps)
+
+        val outside = Planner.edit(current, proposed, mapOf("KB Pay" to null), emptyMap())
+        assertEquals(emptyList<Step>(), Planner.steps(current, outside))
+    }
+
+    @Test
+    fun movingTidysAdditionToAnotherFolderLeavesTheUsersOneAppFolderAlone() {
+        val current = DrawerLayout(
+            folders = listOf(DrawerFolder("돈", listOf("토스")), DrawerFolder("게임", listOf("브롤스타즈", "Minecraft"))),
+            loose = listOf("KB Pay", "Tidy"),
+        )
+        val proposed = Planner.keepFolders(current, categoryOf, nameOf)
+        val elsewhere = Planner.edit(current, proposed, mapOf("KB Pay" to "게임"), emptyMap())
+        assertEquals(listOf(Step.AddToFolder(listOf("KB Pay"), "게임")), Planner.steps(current, elsewhere))
+
+        // Taking the user's own app out instead still dissolves the folder.
+        val ownAppOut = Planner.edit(current, proposed, mapOf("토스" to null), emptyMap())
+        assertEquals(null, ownAppOut.folder("돈"))
     }
 
     @Test
     fun previewEditStillDissolvesAOneAppFolderWhoseAppIsMovedOut() {
         val current = DrawerLayout(listOf(DrawerFolder("돈", listOf("토스"))), listOf("Tidy"))
-        val emptied = Planner.edit(current, mapOf("토스" to null), emptyMap())
+        val emptied = Planner.edit(current, current, mapOf("토스" to null), emptyMap())
         assertEquals(DrawerLayout(emptyList(), listOf("Tidy", "토스")), emptied)
 
         // Swapping its only app would need a new one-app folder, which One UI can't make.
-        val swapped = Planner.edit(current, mapOf("토스" to null, "Tidy" to "돈"), emptyMap())
+        val swapped = Planner.edit(current, current, mapOf("토스" to null, "Tidy" to "돈"), emptyMap())
         assertEquals(emptyList<DrawerFolder>(), swapped.folders)
         assertEquals(setOf("토스", "Tidy"), swapped.loose.toSet())
     }
@@ -178,19 +207,19 @@ class PlannerTest {
         var edits = Edits().renameFolder("edu", " 공부 ", initialNames)
         assertEquals(mapOf("edu" to "공부"), edits.renames)
 
-        val afterFirstRename = Planner.edit(proposed, edits.moves, edits.renames)
+        val afterFirstRename = Planner.edit(phone, proposed, edits.moves, edits.renames)
         assertTrue(afterFirstRename.folder("공부") != null)
 
         // Moving an app into the renamed folder must land inside it, not fall out to loose.
         edits = edits.moveApp("Tidy", "공부")
-        val afterMove = Planner.edit(proposed, edits.moves, edits.renames)
+        val afterMove = Planner.edit(phone, proposed, edits.moves, edits.renames)
         assertTrue("Tidy" in afterMove.folder("공부")!!.apps)
         assertTrue("Tidy" !in afterMove.loose)
 
         // Renaming the same folder a second time must update it and keep moved apps inside.
         val currentNames = afterMove.folders.map { it.name }.toSet()
         edits = edits.renameFolder("공부", "학원 ", currentNames)
-        val afterSecondRename = Planner.edit(proposed, edits.moves, edits.renames)
+        val afterSecondRename = Planner.edit(phone, proposed, edits.moves, edits.renames)
         assertEquals(null, afterSecondRename.folder("공부"))
         assertTrue("Tidy" in afterSecondRename.folder("학원")!!.apps)
 
@@ -209,7 +238,7 @@ class PlannerTest {
         assertTrue(edits.renames.isEmpty())
 
         // Planner.edit itself also refuses colliding renames regardless of folder order.
-        val editedKeep = Planner.edit(proposed, emptyMap(), mapOf("edu" to "게임"))
+        val editedKeep = Planner.edit(phone, proposed, emptyMap(), mapOf("edu" to "게임"))
         assertEquals(editedKeep.folders.size, editedKeep.folders.map { it.name }.toSet().size)
         assertEquals(listOf("브롤스타즈", "Minecraft"), editedKeep.folder("게임")!!.apps)
         assertEquals(listOf("해커스 토익", "해커스 MP3", "해커스ONE"), editedKeep.folder("edu")!!.apps)
@@ -219,11 +248,11 @@ class PlannerTest {
             folders = listOf(DrawerFolder("A", listOf("토스", "카카오뱅크")), DrawerFolder("B", listOf("브롤스타즈", "Minecraft"))),
             loose = emptyList(),
         )
-        val laterCollision = Planner.edit(layout, emptyMap(), mapOf("A" to "B"))
+        val laterCollision = Planner.edit(layout, layout, emptyMap(), mapOf("A" to "B"))
         assertEquals(listOf("A", "B"), laterCollision.folders.map { it.name })
 
         // Two folders renamed to the same new name: first keeps it, second reverts.
-        val doubleRename = Planner.edit(layout, emptyMap(), mapOf("A" to "공유", "B" to "공유"))
+        val doubleRename = Planner.edit(layout, layout, emptyMap(), mapOf("A" to "공유", "B" to "공유"))
         assertEquals(listOf("공유", "B"), doubleRename.folders.map { it.name })
 
         // Chain where a third folder claims the name of a folder whose own rename collided.
@@ -235,13 +264,13 @@ class PlannerTest {
             ),
             loose = emptyList(),
         )
-        val chainCollision = Planner.edit(triple, emptyMap(), mapOf("A" to "X", "B" to "X", "C" to "B"))
+        val chainCollision = Planner.edit(triple, triple, emptyMap(), mapOf("A" to "X", "B" to "X", "C" to "B"))
         assertEquals(listOf("X", "B", "C"), chainCollision.folders.map { it.name })
 
         // Valid swaps and chains are preserved.
-        val swapped = Planner.edit(layout, emptyMap(), mapOf("A" to "B", "B" to "A"))
+        val swapped = Planner.edit(layout, layout, emptyMap(), mapOf("A" to "B", "B" to "A"))
         assertEquals(listOf("B", "A"), swapped.folders.map { it.name })
-        val chained = Planner.edit(layout, emptyMap(), mapOf("A" to "C", "B" to "A"))
+        val chained = Planner.edit(layout, layout, emptyMap(), mapOf("A" to "C", "B" to "A"))
         assertEquals(listOf("C", "A"), chained.folders.map { it.name })
 
         // Pre-existing duplicate folder names do not prevent resolving later rename collisions.
@@ -254,9 +283,9 @@ class PlannerTest {
             ),
             loose = emptyList(),
         )
-        val afterDupCollision = Planner.edit(withPreexistingDup, emptyMap(), mapOf("A" to "B"))
+        val afterDupCollision = Planner.edit(withPreexistingDup, withPreexistingDup, emptyMap(), mapOf("A" to "B"))
         assertEquals(listOf("dup", "dup", "A", "B"), afterDupCollision.folders.map { it.name })
-        val collideWithDup = Planner.edit(withPreexistingDup, emptyMap(), mapOf("A" to "dup"))
+        val collideWithDup = Planner.edit(withPreexistingDup, withPreexistingDup, emptyMap(), mapOf("A" to "dup"))
         assertEquals(listOf("dup", "dup", "A", "B"), collideWithDup.folders.map { it.name })
     }
 
@@ -274,18 +303,18 @@ class PlannerTest {
         var edits = Edits().renameFolder("edu", "   ", layout.folders.map { it.name }.toSet())
         assertTrue(edits.renames.isEmpty())
         edits = edits.moveApp("Tidy", "")
-        val afterMoveToUnnamed = Planner.edit(layout, edits.moves, edits.renames)
+        val afterMoveToUnnamed = Planner.edit(layout, layout, edits.moves, edits.renames)
         assertTrue("Tidy" in afterMoveToUnnamed.folder("")!!.apps)
 
         // Rename "edu" to "내 폴더", dissolve "edu" by moving an app out, then rename "work" to "내 폴더".
         edits = Edits().renameFolder("edu", "내 폴더", layout.folders.map { it.name }.toSet())
         edits = edits.moveApp("해커스 토익", null)
-        val afterDissolve = Planner.edit(layout, edits.moves, edits.renames)
+        val afterDissolve = Planner.edit(layout, layout, edits.moves, edits.renames)
         assertEquals(null, afterDissolve.folder("내 폴더"))
 
         edits = edits.renameFolder("work", "내 폴더", afterDissolve.folders.map { it.name }.toSet())
         edits = edits.moveApp("Tidy", "내 폴더")
-        val finalLayout = Planner.edit(layout, edits.moves, edits.renames)
+        val finalLayout = Planner.edit(layout, layout, edits.moves, edits.renames)
         assertEquals(1, finalLayout.folders.count { it.name == "내 폴더" })
         assertEquals(setOf("Notion", "Gmail", "Tidy"), finalLayout.folder("내 폴더")!!.apps.toSet())
     }
@@ -294,6 +323,7 @@ class PlannerTest {
     fun previewEditIgnoresMovesForAppsNotInTarget() {
         val proposed = Planner.rebuild(phone, categoryOf, nameOf)
         val edited = Planner.edit(
+            phone,
             proposed,
             moves = mapOf("UninstalledApp" to "game", "GhostLoose" to null, "Minecraft" to null),
             renames = emptyMap(),
@@ -308,7 +338,7 @@ class PlannerTest {
     @Test
     fun stepsAfterCollidingRenameDoNotMergeIntoExistingFolder() {
         val proposed = Planner.keepFolders(phone, categoryOf, nameOf)
-        val edited = Planner.edit(proposed, emptyMap(), mapOf("edu" to "게임"))
+        val edited = Planner.edit(phone, proposed, emptyMap(), mapOf("edu" to "게임"))
         val steps = Planner.steps(phone, edited)
         // "edu" stays a separate new folder instead of silently adding EDU apps into "게임".
         assertTrue(steps.none { it is Step.AddToFolder && it.folder == "게임" })

@@ -100,14 +100,20 @@ object Planner {
     /**
      * The preview's edits on a proposed [target]: [moves] puts apps in another
      * target folder (null = outside any folder), [renames] renames target
-     * folders. A folder the moves leave with one app or fewer dissolves into
-     * loose apps; one that was already that small and lost nothing stays (what's
-     * read as one app can be more: labels repeat, as with Dual Messenger copies).
+     * folders. A folder left with one app or fewer dissolves into loose apps,
+     * unless it's the user's own folder in [current] and still holds all the
+     * apps it has there (what's read as one app can be more: labels repeat, as
+     * with Dual Messenger copies).
      * Moves for apps not in [target] are ignored, and a rename that is blank or
      * would collide with another kept folder's name is ignored so the resulting
      * layout never has duplicate folder names.
      */
-    fun edit(target: DrawerLayout, moves: Map<String, String?>, renames: Map<String, String>): DrawerLayout {
+    fun edit(
+        current: DrawerLayout,
+        target: DrawerLayout,
+        moves: Map<String, String?>,
+        renames: Map<String, String>,
+    ): DrawerLayout {
         val present = target.allApps.toSet()
         val validMoves = moves.filterKeys { it in present }
         val folders = target.folders.map { f -> f.copy(apps = f.apps.filter { it !in validMoves }) }.toMutableList()
@@ -116,9 +122,9 @@ object Planner {
             val i = folders.indexOfFirst { it.name == folder }
             if (i >= 0) folders[i] = folders[i].copy(apps = folders[i].apps + app) else loose += app
         }
-        val (kept, tooSmall) = folders.zip(target.folders)
-            .partition { (edited, proposed) -> edited.apps.size >= 2 || edited.apps.containsAll(proposed.apps) }
-            .let { (kept, tooSmall) -> kept.map { it.first } to tooSmall.map { it.first } }
+        val (kept, tooSmall) = folders.partition { f ->
+            f.apps.size >= 2 || current.folder(f.name)?.let { f.apps.containsAll(it.apps) } == true
+        }
         val resolvedNames = resolveRenames(kept.map { it.name }, renames)
         return DrawerLayout(
             folders = kept.zip(resolvedNames) { f, name -> f.copy(name = name) },
