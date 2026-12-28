@@ -248,7 +248,7 @@ private fun MoveSheet(app: String, folders: List<String>, current: String?, onPi
 private fun RenameDialog(name: String, takenNames: Set<String>, onDone: (String) -> Unit, onDismiss: () -> Unit) {
     var text by remember(name) { mutableStateOf(name) }
     val trimmed = text.trim()
-    val duplicate = trimmed in takenNames
+    val duplicate = trimmed.isNotEmpty() && trimmed in takenNames
     val valid = trimmed.isNotEmpty() && !duplicate
     AlertDialog(
         onDismissRequest = onDismiss,

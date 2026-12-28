@@ -26,7 +26,7 @@ data class Edits(
      * [takenNames] (all currently shown target folder names). Reverting to
      * the proposed name clears the rename entry.
      */
-    fun renameFolder(from: String, to: String, takenNames: Set<String> = emptySet()): Edits {
+    fun renameFolder(from: String, to: String, takenNames: Set<String>): Edits {
         val trimmed = to.trim()
         if (trimmed.isEmpty() || trimmed == from) return this
         if (trimmed in takenNames) return this
@@ -132,17 +132,15 @@ object Planner {
         val result = names.map { name -> renames[name]?.trim()?.takeIf(String::isNotEmpty) ?: name }.toMutableList()
         while (true) {
             val counts = result.groupingBy { it }.eachCount()
-            val duplicate = result.firstOrNull { counts.getValue(it) > 1 } ?: return result
+            val duplicate = result.indices
+                .firstOrNull { counts.getValue(result[it]) > 1 && result[it] != names[it] }
+                ?.let(result::get)
+                ?: return result
             val indices = result.indices.filter { result[it] == duplicate }
             val keeper = indices.firstOrNull { result[it] == names[it] } ?: indices.first()
-            var changed = false
             for (i in indices) {
-                if (i != keeper && result[i] != names[i]) {
-                    result[i] = names[i]
-                    changed = true
-                }
+                if (i != keeper && result[i] != names[i]) result[i] = names[i]
             }
-            if (!changed) return result
         }
     }
 

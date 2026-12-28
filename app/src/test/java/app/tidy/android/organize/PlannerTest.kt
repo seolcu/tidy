@@ -214,6 +214,21 @@ class PlannerTest {
         assertEquals(listOf("B", "A"), swapped.folders.map { it.name })
         val chained = Planner.edit(layout, emptyMap(), mapOf("A" to "C", "B" to "A"))
         assertEquals(listOf("C", "A"), chained.folders.map { it.name })
+
+        // Pre-existing duplicate folder names do not prevent resolving later rename collisions.
+        val withPreexistingDup = DrawerLayout(
+            folders = listOf(
+                DrawerFolder("dup", listOf("토스", "카카오뱅크")),
+                DrawerFolder("dup", listOf("스타벅스", "CU")),
+                DrawerFolder("A", listOf("브롤스타즈", "Minecraft")),
+                DrawerFolder("B", listOf("Notion", "Gmail")),
+            ),
+            loose = emptyList(),
+        )
+        val afterDupCollision = Planner.edit(withPreexistingDup, emptyMap(), mapOf("A" to "B"))
+        assertEquals(listOf("dup", "dup", "A", "B"), afterDupCollision.folders.map { it.name })
+        val collideWithDup = Planner.edit(withPreexistingDup, emptyMap(), mapOf("A" to "dup"))
+        assertEquals(listOf("dup", "dup", "A", "B"), collideWithDup.folders.map { it.name })
     }
 
     @Test
