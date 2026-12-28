@@ -197,8 +197,12 @@ for all of it, including undo (target = the snapshot saved before the last
 run): a folder survives when the target folder of the same name still
 holds all its apps (the rest are added); otherwise it's dissolved and
 remade -- unless a current folder holds exactly a wanted folder's apps,
-which is just renamed. One UI has no nested folders and Tidy never makes
-any.
+which is just renamed. Tidy can't make a one-app folder or take an app out
+of a folder, so a one-app target folder that exists with extra apps (undo
+after adding to it) is left as is, unless that would cost another wanted
+folder. When applying re-reads the screen, `Planner.rebase` carries a
+"keep" preview over to it: only the previewed moves that still fit. One UI
+has no nested folders and Tidy never makes any.
 
 ### App list
 

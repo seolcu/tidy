@@ -74,7 +74,12 @@ class TidyViewModel(app: Application) : AndroidViewModel(app) {
         return Organizer.read()
     }
 
-    fun apply(): Boolean = preview.value?.let { Organizer.apply(it.target) } ?: false
+    fun apply(): Boolean {
+        val shown = preview.value ?: return false
+        // Rebuilding replaces the folders whatever they are by then; keeping them has to respect new changes.
+        val keep = mode.value == Mode.KEEP
+        return Organizer.apply { now -> if (keep) Planner.rebase(shown.current, shown.target, now) else shown.target }
+    }
 
     fun undo() {
         viewModelScope.launch { Organizer.undo(getApplication()) }

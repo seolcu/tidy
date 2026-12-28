@@ -81,6 +81,54 @@ class ExecutorTest {
         assertEquals(before.folders.map { it.name to it.apps.toSet() }, drawer.layout.folders.map { it.name to it.apps.toSet() })
     }
 
+    /** Runs [from] -> [to] on a fake phone; every step has to land and no app may go missing. */
+    private fun run(from: DrawerLayout, to: DrawerLayout): DrawerLayout = runBlocking {
+        val drawer = FakeDrawer(from)
+        val steps = Planner.steps(from, to)
+        assertEquals(RunResult.Done, Executor(drawer).run(steps))
+        assertEquals(from.allApps.sorted(), drawer.layout.allApps.sorted())
+        assertEquals(drawer.layout, from.after(steps))
+        drawer.layout
+    }
+
+    @Test
+    fun undoKeepsAOneAppFolderThatTheRunAddedTo() {
+        val before = DrawerLayout(listOf(DrawerFolder("돈", listOf("토스"))), listOf("KB Pay", "Tidy"))
+        val after = run(before, DrawerLayout(listOf(DrawerFolder("돈", listOf("토스", "KB Pay"))), listOf("Tidy")))
+        // KB Pay can't be taken out again, but the folder must not be lost.
+        assertEquals(after, run(after, before))
+    }
+
+    @Test
+    fun undoKeepsAOneAppFolderEvenIfAnotherFolderMissesAnAppForIt() {
+        val before = DrawerLayout(
+            listOf(DrawerFolder("돈", listOf("토스")), DrawerFolder("일", listOf("KB Pay", "Notion", "Gmail"))),
+            emptyList(),
+        )
+        val after = run(
+            before,
+            DrawerLayout(listOf(DrawerFolder("돈", listOf("토스", "KB Pay")), DrawerFolder("일", listOf("Notion", "Gmail"))), emptyList()),
+        )
+        assertEquals(after, run(after, before))
+    }
+
+    @Test
+    fun undoStillRemakesAFolderWhoseAppsWentIntoAOneAppFolder() {
+        val before = DrawerLayout(
+            listOf(DrawerFolder("돈", listOf("토스")), DrawerFolder("일", listOf("Notion", "Gmail"))),
+            emptyList(),
+        )
+        val after = run(before, DrawerLayout(listOf(DrawerFolder("돈", listOf("토스", "Notion", "Gmail"))), emptyList()))
+        assertEquals(DrawerLayout(listOf(DrawerFolder("일", listOf("Notion", "Gmail"))), listOf("토스")), run(after, before))
+    }
+
+    @Test
+    fun undoRenamesBackAOneAppFolderRenamedSince() {
+        val before = DrawerLayout(listOf(DrawerFolder("돈", listOf("토스"))), listOf("Tidy"))
+        val renamed = DrawerLayout(listOf(DrawerFolder("지갑", listOf("토스"))), listOf("Tidy"))
+        assertEquals(before, run(renamed, before))
+    }
+
     @Test
     fun stopsAtTheFirstFailedStep() = runBlocking {
         val steps = Planner.steps(before, target)

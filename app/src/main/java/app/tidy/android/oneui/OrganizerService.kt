@@ -74,7 +74,7 @@ class OrganizerService : AccessibilityService() {
         }
     }
 
-    fun organize(target: DrawerLayout, saveUndo: Boolean) {
+    fun organize(target: (DrawerLayout) -> DrawerLayout, saveUndo: Boolean) {
         scope.launch {
             val current = Organizer.freshRead() ?: run {
                 Organizer.setWork(Work.Reading)
@@ -85,7 +85,7 @@ class OrganizerService : AccessibilityService() {
                 backToTidy()
                 return@launch
             }
-            val steps = Planner.steps(current, target)
+            val steps = Planner.steps(current, target(current))
             val keepOlderSnapshot = settings.undoSnapshot.first() != null && !settings.lastRunFinished.first()
             if (saveUndo && steps.isNotEmpty() && !keepOlderSnapshot) settings.setUndoSnapshot(current)
             val result = Executor(drawer).run(

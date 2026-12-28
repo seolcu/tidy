@@ -83,8 +83,11 @@ object Organizer {
         return true
     }
 
-    /** Changes the apps screen into [target] (re-read first, so the steps match what's really there). */
-    fun apply(target: DrawerLayout): Boolean {
+    /**
+     * Changes the apps screen into what [target] makes of its current layout
+     * (read again if the last read is old, so it may not be the previewed one).
+     */
+    fun apply(target: (DrawerLayout) -> DrawerLayout): Boolean {
         val service = OrganizerService.instance ?: return false
         if (busy) return false
         stopRequested = false
@@ -98,7 +101,7 @@ object Organizer {
         if (busy) return false
         val snapshot = SettingsRepository(context).undoSnapshot.first() ?: return false
         stopRequested = false
-        service.organize(snapshot, saveUndo = false)
+        service.organize({ snapshot }, saveUndo = false)
         return true
     }
 
