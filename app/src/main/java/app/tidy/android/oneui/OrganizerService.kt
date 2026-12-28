@@ -16,6 +16,7 @@ import app.tidy.android.organize.DrawerLayout
 import app.tidy.android.organize.Executor
 import app.tidy.android.organize.Planner
 import app.tidy.android.organize.RunResult
+import app.tidy.android.organize.Step
 import app.tidy.android.organize.after
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +75,9 @@ class OrganizerService : AccessibilityService() {
         }
     }
 
-    fun organize(target: DrawerLayout, saveUndo: Boolean) {
+    /** Runs the steps [plan] makes for the current layout; [undoTo] is the snapshot when undoing, null for a run that can be undone. */
+    fun organize(undoTo: DrawerLayout? = null, plan: (current: DrawerLayout) -> List<Step>) {
+        val saveUndo = undoTo == null
         scope.launch {
             val current = Organizer.freshRead() ?: run {
                 Organizer.setWork(Work.Reading)
@@ -85,7 +88,7 @@ class OrganizerService : AccessibilityService() {
                 backToTidy()
                 return@launch
             }
-            val steps = Planner.steps(current, target)
+            val steps = plan(current)
             val keepOlderSnapshot = settings.undoSnapshot.first() != null && !settings.lastRunFinished.first()
             if (saveUndo && steps.isNotEmpty() && !keepOlderSnapshot) settings.setUndoSnapshot(current)
             val result = Executor(drawer).run(
@@ -102,7 +105,8 @@ class OrganizerService : AccessibilityService() {
             // Each step was checked as it was done, so the outcome is known; after a
             // stop or failure, make the next run read the screen again.
             Organizer.setLastRead(if (result == RunResult.Done) current.after(steps) else null)
-            Organizer.setWork(Work.Finished(result, undo = !saveUndo))
+            val partial = undoTo != null && !Planner.isRestored(current.after(steps), undoTo)
+            Organizer.setWork(Work.Finished(result, undo = !saveUndo, partial = partial))
             backToTidy()
         }
     }

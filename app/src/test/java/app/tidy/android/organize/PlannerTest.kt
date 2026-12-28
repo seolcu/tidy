@@ -192,6 +192,98 @@ class PlannerTest {
         assertEquals(setOf("토스", "Tidy"), swapped.loose.toSet())
     }
 
+    // A "keep" preview applied after the screen was read again.
+    private val previewed = DrawerLayout(
+        folders = listOf(DrawerFolder("돈", listOf("토스")), DrawerFolder("게임", listOf("브롤스타즈", "Minecraft"))),
+        loose = listOf("KB Pay", "해커스 토익", "해커스 MP3", "Tidy"),
+    )
+    private val previewTarget = Planner.edit(previewed, Planner.keepFolders(previewed, categoryOf, nameOf), emptyMap(), emptyMap())
+
+    /** The same preview after taking back Tidy's KB Pay -> 돈. */
+    private val takenBack = Planner.edit(previewed, previewTarget, mapOf("KB Pay" to null), emptyMap())
+
+    /** Applies the preview to [now]; no app may be lost. */
+    private fun applyLate(now: DrawerLayout, target: DrawerLayout = previewTarget): DrawerLayout {
+        val result = now.after(Planner.steps(now, Planner.rebase(previewed, target, now)))
+        assertEquals(now.allApps.sorted(), result.allApps.sorted())
+        return result
+    }
+
+    @Test
+    fun aOneAppFolderRenamedSinceThePreviewIsKept() {
+        val now = previewed.copy(folders = listOf(DrawerFolder("지갑", listOf("토스")), previewed.folders[1]))
+        for (target in listOf(takenBack, previewTarget)) {
+            val result = applyLate(now, target)
+            assertEquals(now.folders, result.folders.take(2))
+            // The rest of the preview still happens.
+            assertEquals(listOf("해커스 토익", "해커스 MP3"), result.folder("edu")!!.apps)
+            assertEquals(listOf("KB Pay", "Tidy"), result.loose)
+        }
+    }
+
+    @Test
+    fun aOneAppFolderWhoseAppChangedSinceThePreviewIsKept() {
+        val now = DrawerLayout(
+            folders = listOf(DrawerFolder("돈", listOf("KB Pay")), previewed.folders[1]),
+            loose = listOf("토스", "해커스 토익", "해커스 MP3", "Tidy"),
+        )
+        for (target in listOf(takenBack, previewTarget)) assertEquals(now.folders, applyLate(now, target).folders.take(2))
+    }
+
+    @Test
+    fun aFolderCutDownToOneAppSinceThePreviewIsKept() {
+        // The preview moved one of two apps out of three; the other two were taken out by hand since.
+        val before = DrawerLayout(listOf(DrawerFolder("일", listOf("Notion", "Gmail", "Claude"))), listOf("Tidy"))
+        val target = Planner.edit(before, before, mapOf("Notion" to null), emptyMap())
+        val now = DrawerLayout(listOf(DrawerFolder("일", listOf("Notion"))), listOf("Gmail", "Claude", "Tidy"))
+        assertEquals(emptyList<Step>(), Planner.steps(now, Planner.rebase(before, target, now)))
+    }
+
+    @Test
+    fun latePreviewLeavesAppsThatShareANameWhereTheyAre() {
+        val before = DrawerLayout(
+            listOf(DrawerFolder("대화", listOf("텔레그램")), DrawerFolder("친구", listOf("카카오톡", "라인", "배민"))),
+            listOf("카카오톡", "Gmail"),
+        )
+        val target = DrawerLayout(
+            listOf(DrawerFolder("대화", listOf("텔레그램", "카카오톡", "Gmail")), before.folders[1]),
+            emptyList(),
+        )
+        val now = before.copy(loose = before.loose + "CU")
+        assertEquals(listOf(Step.AddToFolder(listOf("Gmail"), "대화")), Planner.steps(now, Planner.rebase(before, target, now)))
+    }
+
+    @Test
+    fun lateRebuildStillEmptiesAFolderLeftWithOneApp() {
+        // Z, meant to stay in "game" with A, was uninstalled since the preview.
+        val now = DrawerLayout(listOf(DrawerFolder("game", listOf("A", "B", "C"))), listOf("X", "Y"))
+        val target = DrawerLayout(listOf(DrawerFolder("game", listOf("A", "Z")), DrawerFolder("tools", listOf("B", "C", "X", "Y"))), emptyList())
+        assertEquals(
+            listOf(Step.Dissolve("game"), Step.CreateFolder("tools", listOf("B", "C", "X", "Y"))),
+            Planner.steps(now, target),
+        )
+    }
+
+    @Test
+    fun latePreviewStillAppliesInFull() {
+        assertEquals(previewTarget, Planner.rebase(previewed, previewTarget, previewed))
+        // An unrelated change (a new app) doesn't get in the way.
+        val now = previewed.copy(loose = previewed.loose + "CU")
+        val result = applyLate(now)
+        assertEquals(listOf("토스", "KB Pay"), result.folder("돈")!!.apps)
+        assertEquals(listOf("해커스 토익", "해커스 MP3"), result.folder("edu")!!.apps)
+        assertEquals(listOf("Tidy", "CU"), result.loose)
+    }
+
+    @Test
+    fun latePreviewStillDissolvesAOneAppFolderTheUserEmptied() {
+        val emptied = Planner.edit(previewed, previewTarget, mapOf("토스" to null), emptyMap())
+        val now = previewed.copy(loose = previewed.loose + "CU")
+        val result = applyLate(now, emptied)
+        assertEquals(null, result.folder("돈"))
+        assertTrue("토스" in result.loose)
+    }
+
     @Test
     fun aOneAppFolderIsNotMade() {
         val target = DrawerLayout(listOf(DrawerFolder("x", listOf("토스", "Deleted"))), emptyList())

@@ -52,6 +52,7 @@
     <string name="work_read_failed">Couldn\'t read the apps screen. This works with One UI\'s home screen only.</string>
     <string name="work_done">Organized</string>
     <string name="work_undone">Folders restored</string>
+    <string name="work_undone_partly">Undone, but some folders aren\'t the way they were</string>
     <string name="work_stopped">Stopped at %1$d/%2$d</string>
     <string name="work_failed">Stopped at step %1$d of %2$d: the screen didn\'t look as expected. What\'s done so far stays.</string>
 

@@ -20,7 +20,12 @@ sealed interface Work {
     data object Reading : Work
     data class Organizing(val done: Int, val total: Int) : Work
     /** The last run ended; shown until the next one starts. */
-    data class Finished(val result: RunResult, val undo: Boolean) : Work
+    data class Finished(
+        val result: RunResult,
+        val undo: Boolean,
+        /** An undo that couldn't bring back every folder as it was (see [Planner.undoSteps]). */
+        val partial: Boolean = false,
+    ) : Work
     /** The apps screen couldn't be read (not One UI's, or it looked unexpected). */
     data object ReadFailed : Work
 }
@@ -83,12 +88,15 @@ object Organizer {
         return true
     }
 
-    /** Changes the apps screen into [target] (re-read first, so the steps match what's really there). */
-    fun apply(target: DrawerLayout): Boolean {
+    /**
+     * Changes the apps screen into what [target] makes of its current layout
+     * (read again if the last read is old, so it may not be the previewed one).
+     */
+    fun apply(target: (current: DrawerLayout) -> DrawerLayout): Boolean {
         val service = OrganizerService.instance ?: return false
         if (busy) return false
         stopRequested = false
-        service.organize(target, saveUndo = true)
+        service.organize { current -> Planner.steps(current, target(current)) }
         return true
     }
 
@@ -98,7 +106,7 @@ object Organizer {
         if (busy) return false
         val snapshot = SettingsRepository(context).undoSnapshot.first() ?: return false
         stopRequested = false
-        service.organize(snapshot, saveUndo = false)
+        service.organize(undoTo = snapshot) { current -> Planner.undoSteps(current, snapshot) }
         return true
     }
 
