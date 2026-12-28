@@ -135,6 +135,35 @@ class PlannerTest {
     }
 
     @Test
+    fun keepingFoldersNeverDissolvesAFolderThatAlreadyHeldOneApp() {
+        // One label is all that's read from a folder holding an app and its Dual Messenger copy.
+        val current = DrawerLayout(
+            folders = listOf(DrawerFolder("돈", listOf("토스")), DrawerFolder("게임", listOf("브롤스타즈", "Minecraft"))),
+            loose = listOf("Tidy"),
+        )
+        val proposed = Planner.keepFolders(current, categoryOf, nameOf)
+        val untouched = Planner.edit(proposed, emptyMap(), emptyMap())
+        assertEquals(current, untouched)
+        assertEquals(emptyList<Step>(), Planner.steps(current, untouched))
+
+        // Edits elsewhere, or picking the folder the app is already in, don't dissolve it either.
+        val moved = Planner.edit(proposed, mapOf("Tidy" to "게임", "토스" to "돈"), emptyMap())
+        assertEquals(listOf(Step.AddToFolder(listOf("Tidy"), "게임")), Planner.steps(current, moved))
+    }
+
+    @Test
+    fun previewEditStillDissolvesAOneAppFolderWhoseAppIsMovedOut() {
+        val current = DrawerLayout(listOf(DrawerFolder("돈", listOf("토스"))), listOf("Tidy"))
+        val emptied = Planner.edit(current, mapOf("토스" to null), emptyMap())
+        assertEquals(DrawerLayout(emptyList(), listOf("Tidy", "토스")), emptied)
+
+        // Swapping its only app would need a new one-app folder, which One UI can't make.
+        val swapped = Planner.edit(current, mapOf("토스" to null, "Tidy" to "돈"), emptyMap())
+        assertEquals(emptyList<DrawerFolder>(), swapped.folders)
+        assertEquals(setOf("토스", "Tidy"), swapped.loose.toSet())
+    }
+
+    @Test
     fun aOneAppFolderIsNotMade() {
         val target = DrawerLayout(listOf(DrawerFolder("x", listOf("토스", "Deleted"))), emptyList())
         assertTrue(Planner.steps(DrawerLayout(emptyList(), listOf("토스")), target).isEmpty())
