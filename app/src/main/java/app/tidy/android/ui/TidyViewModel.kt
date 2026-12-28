@@ -51,7 +51,7 @@ class TidyViewModel(app: Application) : AndroidViewModel(app) {
             Mode.KEEP -> Planner.keepFolders(current, categoryOf, nameOf)
             Mode.REBUILD -> Planner.rebuild(current, categoryOf, nameOf)
         }
-        val target = Planner.edit(proposed, edits.moves, edits.renames)
+        val target = Planner.edit(current, proposed, edits.moves, edits.renames)
         Preview(current, target, Planner.steps(current, target))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
