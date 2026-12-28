@@ -116,7 +116,13 @@ fun HomeScreen(vm: TidyViewModel, serviceReady: Boolean, onPreview: () -> Unit, 
                     is Work.Organizing -> stringResource(R.string.work_organizing, w.done, w.total)
                     Work.ReadFailed -> stringResource(R.string.work_read_failed)
                     is Work.Finished -> when (val r = w.result) {
-                        RunResult.Done -> stringResource(if (w.undo) R.string.work_undone else R.string.work_done)
+                        RunResult.Done -> stringResource(
+                            when {
+                                w.partial -> R.string.work_undone_partly
+                                w.undo -> R.string.work_undone
+                                else -> R.string.work_done
+                            },
+                        )
                         is RunResult.Stopped -> stringResource(R.string.work_stopped, r.done, r.total)
                         is RunResult.Failed -> stringResource(R.string.work_failed, r.done + 1, r.total)
                     }

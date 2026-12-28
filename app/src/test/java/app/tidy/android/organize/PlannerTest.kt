@@ -240,6 +240,31 @@ class PlannerTest {
     }
 
     @Test
+    fun latePreviewLeavesAppsThatShareANameWhereTheyAre() {
+        val before = DrawerLayout(
+            listOf(DrawerFolder("대화", listOf("텔레그램")), DrawerFolder("친구", listOf("카카오톡", "라인", "배민"))),
+            listOf("카카오톡", "Gmail"),
+        )
+        val target = DrawerLayout(
+            listOf(DrawerFolder("대화", listOf("텔레그램", "카카오톡", "Gmail")), before.folders[1]),
+            emptyList(),
+        )
+        val now = before.copy(loose = before.loose + "CU")
+        assertEquals(listOf(Step.AddToFolder(listOf("Gmail"), "대화")), Planner.steps(now, Planner.rebase(before, target, now)))
+    }
+
+    @Test
+    fun lateRebuildStillEmptiesAFolderLeftWithOneApp() {
+        // Z, meant to stay in "game" with A, was uninstalled since the preview.
+        val now = DrawerLayout(listOf(DrawerFolder("game", listOf("A", "B", "C"))), listOf("X", "Y"))
+        val target = DrawerLayout(listOf(DrawerFolder("game", listOf("A", "Z")), DrawerFolder("tools", listOf("B", "C", "X", "Y"))), emptyList())
+        assertEquals(
+            listOf(Step.Dissolve("game"), Step.CreateFolder("tools", listOf("B", "C", "X", "Y"))),
+            Planner.steps(now, target),
+        )
+    }
+
+    @Test
     fun latePreviewStillAppliesInFull() {
         assertEquals(previewTarget, Planner.rebase(previewed, previewTarget, previewed))
         // An unrelated change (a new app) doesn't get in the way.

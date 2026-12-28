@@ -81,52 +81,58 @@ class ExecutorTest {
         assertEquals(before.folders.map { it.name to it.apps.toSet() }, drawer.layout.folders.map { it.name to it.apps.toSet() })
     }
 
-    /** Runs [from] -> [to] on a fake phone; every step has to land and no app may go missing. */
-    private fun run(from: DrawerLayout, to: DrawerLayout): DrawerLayout = runBlocking {
+    /** Runs [steps] on a fake phone; every one has to land and no app may go missing. */
+    private fun run(from: DrawerLayout, steps: List<Step>): DrawerLayout = runBlocking {
         val drawer = FakeDrawer(from)
-        val steps = Planner.steps(from, to)
         assertEquals(RunResult.Done, Executor(drawer).run(steps))
         assertEquals(from.allApps.sorted(), drawer.layout.allApps.sorted())
         assertEquals(drawer.layout, from.after(steps))
         drawer.layout
     }
 
+    private fun organize(from: DrawerLayout, to: DrawerLayout) = run(from, Planner.steps(from, to))
+    private fun undo(from: DrawerLayout, snapshot: DrawerLayout) = run(from, Planner.undoSteps(from, snapshot))
+
     @Test
     fun undoKeepsAOneAppFolderThatTheRunAddedTo() {
         val before = DrawerLayout(listOf(DrawerFolder("돈", listOf("토스"))), listOf("KB Pay", "Tidy"))
-        val after = run(before, DrawerLayout(listOf(DrawerFolder("돈", listOf("토스", "KB Pay"))), listOf("Tidy")))
+        val after = organize(before, DrawerLayout(listOf(DrawerFolder("돈", listOf("토스", "KB Pay"))), listOf("Tidy")))
         // KB Pay can't be taken out again, but the folder must not be lost.
-        assertEquals(after, run(after, before))
+        assertEquals(after, undo(after, before))
+        assertEquals(false, Planner.isRestored(after, before))
     }
 
     @Test
-    fun undoKeepsAOneAppFolderEvenIfAnotherFolderMissesAnAppForIt() {
-        val before = DrawerLayout(
-            listOf(DrawerFolder("돈", listOf("토스")), DrawerFolder("일", listOf("KB Pay", "Notion", "Gmail"))),
-            emptyList(),
-        )
-        val after = run(
+    fun undoPutsAppsBackIntoTheirOwnFoldersFirst() {
+        val bank = listOf("KB", "신한", "하나", "우리", "기업", "메모", "노트")
+        val before = DrawerLayout(listOf(DrawerFolder("금융", listOf("토스")), DrawerFolder("은행", bank)), listOf("CU"))
+        val after = organize(
             before,
-            DrawerLayout(listOf(DrawerFolder("돈", listOf("토스", "KB Pay")), DrawerFolder("일", listOf("Notion", "Gmail"))), emptyList()),
+            DrawerLayout(listOf(DrawerFolder("금융", listOf("토스", "CU") + bank.take(5)), DrawerFolder("은행", bank.drop(5))), emptyList()),
         )
-        assertEquals(after, run(after, before))
+        val undone = undo(after, before)
+        assertEquals(bank.toSet(), undone.folder("은행")!!.apps.toSet())
+        assertEquals(setOf("토스", "CU"), undone.loose.toSet())
     }
 
     @Test
-    fun undoStillRemakesAFolderWhoseAppsWentIntoAOneAppFolder() {
-        val before = DrawerLayout(
-            listOf(DrawerFolder("돈", listOf("토스")), DrawerFolder("일", listOf("Notion", "Gmail"))),
-            emptyList(),
-        )
-        val after = run(before, DrawerLayout(listOf(DrawerFolder("돈", listOf("토스", "Notion", "Gmail"))), emptyList()))
-        assertEquals(DrawerLayout(listOf(DrawerFolder("일", listOf("Notion", "Gmail"))), listOf("토스")), run(after, before))
+    fun undoLeavesAFolderTheRunDidNotTouchAloneWhenAppNamesRepeat() {
+        for (friends in listOf(listOf("카카오톡"), listOf("카카오톡", "라인", "배민"))) {
+            val before = DrawerLayout(listOf(DrawerFolder("대화", listOf("텔레그램")), DrawerFolder("친구", friends)), listOf("카카오톡"))
+            val after = organize(
+                before,
+                DrawerLayout(listOf(DrawerFolder("대화", listOf("텔레그램", "카카오톡")), DrawerFolder("친구", friends)), emptyList()),
+            )
+            assertEquals(after, undo(after, before))
+        }
     }
 
     @Test
     fun undoRenamesBackAOneAppFolderRenamedSince() {
         val before = DrawerLayout(listOf(DrawerFolder("돈", listOf("토스"))), listOf("Tidy"))
         val renamed = DrawerLayout(listOf(DrawerFolder("지갑", listOf("토스"))), listOf("Tidy"))
-        assertEquals(before, run(renamed, before))
+        assertEquals(before, undo(renamed, before))
+        assertEquals(true, Planner.isRestored(before, before))
     }
 
     @Test

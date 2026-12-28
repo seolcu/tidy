@@ -160,15 +160,18 @@ object Planner {
      * are made, and only where they still make sense: the app is where it was,
      * and its folder is still there (or still to be made). Whatever the user
      * changed meanwhile stays, and a folder the preview didn't dissolve isn't
-     * dissolved now either.
+     * dissolved now either. An app that shares its name with another one (Dual
+     * Messenger) stays put: there's no telling which of the two was meant.
      */
     fun rebase(before: DrawerLayout, target: DrawerLayout, now: DrawerLayout): DrawerLayout {
         if (now == before) return target
         fun DrawerLayout.place(app: String) = folders.firstOrNull { app in it.apps }?.name
         val made = target.folders.map { it.name }.filter { before.folder(it) == null && now.folder(it) == null }
         val proposed = now.copy(folders = now.folders + made.map { DrawerFolder(it, emptyList()) })
+        fun DrawerLayout.repeated() = allApps.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        val ambiguous = before.repeated() + now.repeated()
         var moves = target.allApps.distinct()
-            .filter { before.place(it) != target.place(it) && before.place(it) == now.place(it) }
+            .filter { it !in ambiguous && before.place(it) != target.place(it) && before.place(it) == now.place(it) }
             .associateWith { target.place(it) }
             .filterValues { it == null || it in made || (before.folder(it) != null && now.folder(it) != null) }
         while (true) {
@@ -188,14 +191,12 @@ object Planner {
      * that still holds all its apps (missing ones are moved in); any other
      * folder is dissolved and, if the target wants it, made again. Target
      * apps not on the phone are skipped, and a target folder left with one
-     * app isn't made (One UI folders need two); if it's there already, it
-     * stays, extra apps and all ([foldersToLeave]). A folder with exactly the right apps under
+     * app isn't made (One UI folders need two). A folder with exactly the right apps under
      * another name is renamed instead. Order: rename, dissolve, add, create.
      */
     fun steps(current: DrawerLayout, target: DrawerLayout): List<Step> {
         val onPhone = current.allApps.toSet()
-        val goals = target.folders.map { it.copy(apps = it.apps.filter(onPhone::contains)) }
-        val wanted = withLeftFolders(current, goals, foldersToLeave(current, goals))
+        val wanted = target.folders.map { it.copy(apps = it.apps.filter(onPhone::contains)) }
 
         val kept = current.folders.filter { folder ->
             val goal = wanted.firstOrNull { it.name == folder.name }
@@ -208,7 +209,7 @@ object Planner {
         for (folder in current.folders.filter { it.name !in kept }) {
             val goal = wanted.firstOrNull { w ->
                 w.name !in kept && w.name !in renamedTo && current.folder(w.name) == null &&
-                    w.apps.isNotEmpty() && w.apps.toSet() == folder.apps.toSet()
+                    w.apps.size >= 2 && w.apps.toSet() == folder.apps.toSet()
             } ?: continue
             renames += Step.RenameFolder(folder.name, goal.name)
             renamedTo += goal.name
@@ -226,33 +227,51 @@ object Planner {
     }
 
     /**
-     * Current folders the target wants with a single app but that hold others
-     * too (undoing a run that added to a one-app folder). Tidy can neither take
-     * an app out of a folder nor make a one-app folder, so dissolving one loses
-     * it for good; leaving the extra apps in it is the smaller harm. Not when
-     * those apps are what another wanted folder needs to exist at all.
+     * Steps that put [snapshot] back: [steps], except that a folder it wants
+     * with a single app isn't dissolved for holding others too (the run added
+     * them), or for having been renamed since. Tidy can neither take an app out
+     * of a folder nor make a one-app folder, so dissolving one loses it for
+     * good; the extra apps stay in it instead. Only when every app [steps]
+     * would put into a folder still gets there: apps that came from another
+     * folder go back to it first.
      */
-    private fun foldersToLeave(current: DrawerLayout, goals: List<DrawerFolder>): Set<String> {
-        val left = mutableSetOf<String>()
-        for (goal in goals.filter { it.apps.size == 1 }) {
-            val folder = current.folder(goal.name) ?: continue
-            if (goal.apps.containsAll(folder.apps)) continue
-            val wanted = withLeftFolders(current, goals, left + goal.name)
-            val costsAnother = goals.zip(wanted).any { (before, after) ->
-                before.apps.size >= 2 && after.apps.size < 2 &&
-                    current.folder(after.name)?.let { after.apps.containsAll(it.apps) } != true
+    fun undoSteps(current: DrawerLayout, snapshot: DrawerLayout): List<Step> {
+        val plain = steps(current, snapshot)
+        val dissolved = plain.filterIsInstance<Step.Dissolve>().map { it.folder }.toSet()
+        val filed = plain.flatMap { step ->
+            when (step) {
+                is Step.AddToFolder -> step.apps
+                is Step.CreateFolder -> step.apps
+                else -> emptyList()
             }
-            if (!costsAnother) left += goal.name
         }
-        return left
+
+        /** How many icons named [app] are outside any folder and not needed by [plain], when the folders in [left] stay. */
+        fun spare(app: String, left: Set<String>): Int =
+            current.loose.count { it == app } - filed.count { it == app } +
+                current.folders.filter { it.name in dissolved && it.name !in left }.sumOf { f -> f.apps.count { it == app } }
+
+        val onPhone = current.allApps.toSet()
+        val left = mutableMapOf<String, DrawerFolder>()
+        for (goal in snapshot.folders.map { it.copy(apps = it.apps.filter(onPhone::contains)) }.filter { it.apps.size == 1 }) {
+            val folder = current.folder(goal.name)
+                ?: current.folders.firstOrNull { snapshot.folder(it.name) == null && it.name !in left && it.apps == goal.apps }
+                ?: continue
+            if (folder.name in dissolved && folder.apps.all { spare(it, left.keys + folder.name) >= 0 }) left[folder.name] = goal
+        }
+        val renames = left.filter { (name, goal) -> name != goal.name }.map { (name, goal) -> Step.RenameFolder(name, goal.name) }
+        val adds = left.filter { (name, goal) -> goal.apps.single() !in current.folder(name)!!.apps }.values
+            .groupBy { it.apps.single() }
+            // Two folders can want apps of the same name: no more adds than there are icons.
+            .flatMap { (app, goals) -> goals.take(maxOf(0, spare(app, left.keys))) }
+            .map { Step.AddToFolder(it.apps, it.name) }
+        return renames + plain.filterNot { it is Step.Dissolve && it.folder in left } + adds
     }
 
-    /** [goals] when the folders in [left] keep every app they hold now: no other folder can have those. */
-    private fun withLeftFolders(current: DrawerLayout, goals: List<DrawerFolder>, left: Set<String>): List<DrawerFolder> {
-        val holder = current.folders.filter { it.name in left }.flatMap { f -> f.apps.map { it to f.name } }.toMap()
-        return goals.map { goal ->
-            val free = goal.apps.filter { app -> holder[app].let { it == null || it == goal.name } }
-            goal.copy(apps = if (goal.name in left) (current.folder(goal.name)!!.apps + free).distinct() else free)
-        }
+    /** Whether [now] has the folders of [snapshot] exactly, as far as their apps are still on the phone. */
+    fun isRestored(now: DrawerLayout, snapshot: DrawerLayout): Boolean {
+        val onPhone = now.allApps.toSet()
+        fun DrawerLayout.contents() = folders.map { f -> f.name to f.apps.filter(onPhone::contains).toSet() }.filter { it.second.isNotEmpty() }.toSet()
+        return now.contents() == snapshot.contents()
     }
 }

@@ -50,6 +50,7 @@
     <string name="work_read_failed">앱스 화면을 읽지 못했어요. One UI 홈 화면에서만 쓸 수 있어요.</string>
     <string name="work_done">정리 완료</string>
     <string name="work_undone">되돌리기 완료</string>
+    <string name="work_undone_partly">되돌리기 완료, 일부 폴더는 이전과 다름</string>
     <string name="work_stopped">%1$d/%2$d에서 멈춤</string>
     <string name="work_failed">%2$d단계 중 %1$d단계에서 멈췄어요. 화면이 예상과 달랐어요. 여기까지 한 정리는 그대로 남아요.</string>
 

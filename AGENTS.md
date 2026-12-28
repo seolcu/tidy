@@ -193,16 +193,17 @@ folder without a majority is left alone -- or into a new folder when two
 or more share an uncovered category. `Planner.rebuild` ignores the user's
 folders and sorts everything by Tidy's categories. `Planner.edit` applies
 the preview's hand edits. `Planner.steps(current, target)` is the one diff
-for all of it, including undo (target = the snapshot saved before the last
-run): a folder survives when the target folder of the same name still
+for all of it: a folder survives when the target folder of the same name still
 holds all its apps (the rest are added); otherwise it's dissolved and
 remade -- unless a current folder holds exactly a wanted folder's apps,
-which is just renamed. Tidy can't make a one-app folder or take an app out
-of a folder, so a one-app target folder that exists with extra apps (undo
-after adding to it) is left as is, unless that would cost another wanted
-folder. When applying re-reads the screen, `Planner.rebase` carries a
-"keep" preview over to it: only the previewed moves that still fit. One UI
-has no nested folders and Tidy never makes any.
+which is just renamed. Undo is `Planner.undoSteps(current, snapshot)`:
+`steps`, except that a one-app folder the run added to is left as is (Tidy
+can't make a one-app folder or take an app out of one), as long as every app
+`steps` would put back into a folder still gets there. When applying
+re-reads the screen, `Planner.rebase` carries a "keep" preview over to it:
+only the previewed moves that still fit. Labels can repeat (Dual Messenger),
+so count them, and don't move one that's ambiguous. One UI has no nested
+folders and Tidy never makes any.
 
 ### App list
 
