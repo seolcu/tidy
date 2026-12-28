@@ -4,6 +4,41 @@ import app.tidy.android.domain.Category
 import app.tidy.android.domain.buildFolders
 
 /**
+ * The preview's hand edits on Tidy's proposal: [moves] puts apps in another
+ * proposed folder (null = outside any folder), [renames] renames proposed
+ * folders. Both maps are keyed by Tidy's proposed folder names, while the
+ * screen passes the currently shown (possibly already renamed) folder names.
+ */
+data class Edits(
+    val moves: Map<String, String?> = emptyMap(),
+    val renames: Map<String, String> = emptyMap(),
+) {
+    /** Proposed folder name behind a name currently shown in the preview. */
+    fun proposedName(shown: String): String =
+        renames.entries.firstOrNull { it.value == shown }?.key ?: shown
+
+    fun moveApp(app: String, shownFolder: String?): Edits =
+        copy(moves = moves + (app to shownFolder?.let(::proposedName)))
+
+    /**
+     * Renames the folder currently shown as [from] to [to] (trimmed).
+     * Ignores blank names or names already used by another folder in
+     * [takenNames] (all currently shown target folder names). Reverting to
+     * the proposed name clears the rename entry.
+     */
+    fun renameFolder(from: String, to: String, takenNames: Set<String>): Edits {
+        val trimmed = to.trim()
+        if (trimmed.isEmpty() || trimmed == from) return this
+        if (trimmed in takenNames) return this
+        val key = proposedName(from)
+        // Drop any stale rename from a folder that dissolved and previously held this name.
+        val cleaned = renames.filterValues { it != trimmed }
+        val updated = if (trimmed == key) cleaned - key else cleaned + (key to trimmed)
+        return copy(renames = updated)
+    }
+}
+
+/**
  * Turns "what the apps screen should look like" into steps, and builds that
  * target for each way of organizing. Pure, so all of it is unit-tested; the
  * screen work is [Executor]'s.
@@ -66,19 +101,47 @@ object Planner {
      * The preview's edits on a proposed [target]: [moves] puts apps in another
      * target folder (null = outside any folder), [renames] renames target
      * folders. A folder emptied to one app or fewer dissolves into loose apps.
+     * Moves for apps not in [target] are ignored, and a rename that is blank or
+     * would collide with another kept folder's name is ignored so the resulting
+     * layout never has duplicate folder names.
      */
     fun edit(target: DrawerLayout, moves: Map<String, String?>, renames: Map<String, String>): DrawerLayout {
-        val folders = target.folders.map { f -> f.copy(apps = f.apps.filter { it !in moves }) }.toMutableList()
-        val loose = target.loose.filter { it !in moves }.toMutableList()
-        for ((app, folder) in moves) {
+        val present = target.allApps.toSet()
+        val validMoves = moves.filterKeys { it in present }
+        val folders = target.folders.map { f -> f.copy(apps = f.apps.filter { it !in validMoves }) }.toMutableList()
+        val loose = target.loose.filter { it !in validMoves }.toMutableList()
+        for ((app, folder) in validMoves) {
             val i = folders.indexOfFirst { it.name == folder }
             if (i >= 0) folders[i] = folders[i].copy(apps = folders[i].apps + app) else loose += app
         }
         val (kept, tooSmall) = folders.partition { it.apps.size >= 2 }
+        val resolvedNames = resolveRenames(kept.map { it.name }, renames)
         return DrawerLayout(
-            folders = kept.map { it.copy(name = renames[it.name]?.trim()?.takeIf(String::isNotEmpty) ?: it.name) },
+            folders = kept.zip(resolvedNames) { f, name -> f.copy(name = name) },
             loose = loose + tooSmall.flatMap { it.apps },
         )
+    }
+
+    /**
+     * Applies trimmed non-blank [renames] to [names] without creating duplicate
+     * folder names. An unrenamed folder keeps its name over a colliding rename;
+     * among colliding renames, the first wins and the rest keep their original
+     * names. Valid swaps and chains are preserved.
+     */
+    private fun resolveRenames(names: List<String>, renames: Map<String, String>): List<String> {
+        val result = names.map { name -> renames[name]?.trim()?.takeIf(String::isNotEmpty) ?: name }.toMutableList()
+        while (true) {
+            val counts = result.groupingBy { it }.eachCount()
+            val duplicate = result.indices
+                .firstOrNull { counts.getValue(result[it]) > 1 && result[it] != names[it] }
+                ?.let(result::get)
+                ?: return result
+            val indices = result.indices.filter { result[it] == duplicate }
+            val keeper = indices.firstOrNull { result[it] == names[it] } ?: indices.first()
+            for (i in indices) {
+                if (i != keeper && result[i] != names[i]) result[i] = names[i]
+            }
+        }
     }
 
     /**

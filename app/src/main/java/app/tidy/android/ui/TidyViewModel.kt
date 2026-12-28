@@ -8,6 +8,7 @@ import app.tidy.android.data.NewAppMode
 import app.tidy.android.data.SettingsRepository
 import app.tidy.android.oneui.Organizer
 import app.tidy.android.organize.DrawerLayout
+import app.tidy.android.organize.Edits
 import app.tidy.android.organize.Planner
 import app.tidy.android.organize.Step
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,9 +20,6 @@ import kotlinx.coroutines.launch
 
 /** How to organize: file loose apps into the user's folders, or start over. */
 enum class Mode { KEEP, REBUILD }
-
-/** The preview's hand edits on Tidy's proposal. */
-data class Edits(val moves: Map<String, String?> = emptyMap(), val renames: Map<String, String> = emptyMap())
 
 data class Preview(val current: DrawerLayout, val target: DrawerLayout, val steps: List<Step>) {
     val newFolders: Set<String> get() = target.folders.map { it.name }.toSet() - current.folders.map { it.name }.toSet()
@@ -62,15 +60,13 @@ class TidyViewModel(app: Application) : AndroidViewModel(app) {
         edits.value = Edits()
     }
 
-    /** Edits are keyed by Tidy's proposed folder names; the screen shows renamed ones. */
-    private fun proposedName(shown: String) = edits.value.renames.entries.firstOrNull { it.value == shown }?.key ?: shown
-
     fun moveApp(app: String, folder: String?) {
-        edits.value = edits.value.copy(moves = edits.value.moves + (app to folder?.let(::proposedName)))
+        edits.value = edits.value.moveApp(app, folder)
     }
 
     fun renameFolder(from: String, to: String) {
-        edits.value = edits.value.copy(renames = edits.value.renames + (proposedName(from) to to))
+        val taken = preview.value?.target?.folders?.map { it.name }?.toSet().orEmpty()
+        edits.value = edits.value.renameFolder(from, to, taken)
     }
 
     fun read(): Boolean {

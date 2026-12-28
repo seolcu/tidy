@@ -160,10 +160,15 @@ fun PreviewScreen(vm: TidyViewModel, onBack: () -> Unit, onApplied: () -> Unit) 
             )
         }
         renaming?.let { name ->
-            RenameDialog(name, onDone = {
-                vm.renameFolder(name, it)
-                renaming = null
-            }, onDismiss = { renaming = null })
+            RenameDialog(
+                name = name,
+                takenNames = p.target.folders.map { it.name }.toSet() - name,
+                onDone = {
+                    vm.renameFolder(name, it)
+                    renaming = null
+                },
+                onDismiss = { renaming = null },
+            )
         }
         if (confirm) {
             AlertDialog(
@@ -240,15 +245,31 @@ private fun MoveSheet(app: String, folders: List<String>, current: String?, onPi
 }
 
 @Composable
-private fun RenameDialog(name: String, onDone: (String) -> Unit, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf(name) }
+private fun RenameDialog(name: String, takenNames: Set<String>, onDone: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember(name) { mutableStateOf(name) }
+    val trimmed = text.trim()
+    val duplicate = trimmed.isNotEmpty() && trimmed in takenNames
+    val valid = trimmed.isNotEmpty() && !duplicate
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.preview_rename)) },
         text = {
-            OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, label = { Text(stringResource(R.string.folder_name)) })
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                isError = duplicate,
+                label = { Text(stringResource(R.string.folder_name)) },
+                supportingText = if (duplicate) {
+                    { Text(stringResource(R.string.folder_rename_duplicate)) }
+                } else null,
+            )
         },
-        confirmButton = { TextButton(onClick = { onDone(text) }) { Text(stringResource(R.string.folder_rename_save)) } },
+        confirmButton = {
+            TextButton(onClick = { onDone(trimmed) }, enabled = valid) {
+                Text(stringResource(R.string.folder_rename_save))
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
     )
 }
