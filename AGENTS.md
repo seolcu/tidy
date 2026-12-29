@@ -207,7 +207,8 @@ name in one place as one, so a missing copy may be there after all (whether
 `LauncherApps` lists Dual Messenger copies is unchecked): undo puts such a
 folder back without it and tries adding it last (`Plan.unsure`), never
 dissolving anything on the chance. If that fails, the undo counts as done in
-part and its snapshot is kept. One UI has no nested folders and Tidy never
+part: its snapshot is kept for another try, but as the run did finish, the
+next organizing run replaces it. One UI has no nested folders and Tidy never
 makes any.
 
 ### App list

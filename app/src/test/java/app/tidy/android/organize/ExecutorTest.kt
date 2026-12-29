@@ -283,6 +283,36 @@ class ExecutorTest {
     }
 
     @Test
+    fun organizingAfterAnUndoDoneInPartIsUndoneToWhatItStartedFrom() {
+        // One 카카오톡 is gone, so the undo is done except for it, and its snapshot is still there.
+        val now = DrawerLayout(emptyList(), listOf("카카오톡", "텔레그램", "라인", "밴드", "체스", "바둑", "메모"))
+        val result = runBlocking { Executor(FakeDrawer(now)).run(Planner.undoPlan(now, twoCopies)) }
+        assertEquals(RunResult.DoneExcept(Step.AddToFolder(listOf("카카오톡"), "친구")), result)
+
+        // Then the user makes folders of their own, one of them with a single app, and organizes.
+        val own = DrawerLayout(
+            listOf(DrawerFolder("내 대화", listOf("카카오톡", "텔레그램", "밴드")), DrawerFolder("혼자", listOf("메모"))),
+            listOf("라인", "체스", "바둑"),
+        )
+        val snapshot = snapshotToKeep(older = twoCopies, lastRunFinished = result.finished, current = own)
+        val organized = organize(own, DrawerLayout(own.folders + DrawerFolder("게임", listOf("체스", "바둑")), listOf("라인")))
+        val undone = undo(organized, snapshot)
+        assertEquals(own.folders, undone.folders)
+        assertEquals(own.loose.toSet(), undone.loose.toSet())
+    }
+
+    @Test
+    fun retryingAfterARunThatStoppedOrFailedKeepsTheOlderSnapshot() {
+        val step = Step.Dissolve("금융")
+        for (halfway in listOf(RunResult.Stopped(1, 3), RunResult.Failed(step, 1, 3))) {
+            assertEquals(before, snapshotToKeep(older = before, lastRunFinished = halfway.finished, current = target))
+        }
+        assertEquals(target, snapshotToKeep(older = before, lastRunFinished = RunResult.Done.finished, current = target))
+        // Nothing older to keep, as after an undo that brought everything back.
+        assertEquals(target, snapshotToKeep(older = null, lastRunFinished = false, current = target))
+    }
+
+    @Test
     fun stopsAtTheFirstFailedStep() = runBlocking {
         val steps = Planner.steps(before, target)
         val bad = steps[1]

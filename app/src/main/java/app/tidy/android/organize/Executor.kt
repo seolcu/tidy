@@ -20,7 +20,18 @@ sealed interface RunResult {
     data class Failed(val step: Step, val done: Int, val total: Int) : RunResult
     /** Everything sure was done, but [step], one of [Plan.unsure], didn't land; nothing after it was tried. */
     data class DoneExcept(val step: Step) : RunResult
+
+    /** Whether the run came to its end, rather than leaving things half done. */
+    val finished: Boolean get() = this is Done || this is DoneExcept
 }
+
+/**
+ * What undo goes back to once a run has organized [current]: [current] itself,
+ * unless the last run didn't finish. Then [current] is only half done, and the
+ * [older] snapshot, from before that run, stays.
+ */
+fun snapshotToKeep(older: DrawerLayout?, lastRunFinished: Boolean, current: DrawerLayout): DrawerLayout =
+    older.takeUnless { lastRunFinished } ?: current
 
 /**
  * Runs a plan one step at a time and stops at the first step that doesn't
