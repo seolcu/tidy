@@ -1,5 +1,8 @@
 package app.tidy.android.organize
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
 /**
  * Does things to the apps screen. The real one ([OneUiDrawer][app.tidy.android.oneui.OneUiDrawer])
  * drives One UI's apps screen through accessibility; tests use a fake.
@@ -39,6 +42,40 @@ fun snapshotToKeep(older: DrawerLayout?, lastRunFinished: Boolean, current: Draw
  * about an earlier one that stopped halfway.
  */
 fun lastRunFinishedAfter(plan: Plan, result: RunResult): Boolean? = result.finished.takeIf { plan.steps.isNotEmpty() }
+
+/**
+ * What undo goes by: the apps screen before the last run that changed it (null
+ * once undone or never run), and whether the last run finished.
+ */
+data class UndoRecord(val snapshot: DrawerLayout?, val lastRunFinished: Boolean)
+
+/** Where the [UndoRecord] is kept, so that it outlives the app. */
+interface UndoStore {
+    suspend fun load(): UndoRecord
+
+    /** Replaces the whole record at once; it's on disk when this returns. */
+    suspend fun save(record: UndoRecord)
+}
+
+/**
+ * Does [run], which carries out [plan] on [current], and keeps the record
+ * right even if the service or the whole app is cut off anywhere in it: the run
+ * counts as unfinished from before its first step until its end is stored. An
+ * [undo] clears the snapshot only when every step landed, so what didn't (an
+ * unsure step too) can be tried again.
+ */
+suspend fun UndoStore.recording(plan: Plan, current: DrawerLayout, undo: Boolean, run: suspend () -> RunResult): RunResult {
+    val before = load()
+    val changes = plan.steps.isNotEmpty()
+    val snapshot = if (undo || !changes) before.snapshot else snapshotToKeep(before.snapshot, before.lastRunFinished, current)
+    if (changes) save(UndoRecord(snapshot, lastRunFinished = false))
+    val result = run()
+    // The run is over: being unbound right now mustn't leave it looking unfinished.
+    withContext(NonCancellable) {
+        save(UndoRecord(snapshot.takeUnless { undo && result == RunResult.Done }, lastRunFinishedAfter(plan, result) ?: before.lastRunFinished))
+    }
+    return result
+}
 
 /**
  * Runs a plan one step at a time and stops at the first step that doesn't

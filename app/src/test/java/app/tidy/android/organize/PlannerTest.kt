@@ -143,6 +143,97 @@ class PlannerTest {
     }
 
     @Test
+    fun thePreviewShowsBothCopiesInAFolderThatHasThem() {
+        val current = DrawerLayout(listOf(DrawerFolder("톡", listOf("카카오톡", "카카오톡"))), listOf("메모"))
+        assertEquals(current, Planner.shown(current, current))
+    }
+
+    // One 카카오톡 in a folder of its own and one outside, as with Dual Messenger.
+    private val copies = DrawerLayout(
+        listOf(DrawerFolder("혼자", listOf("카카오톡")), DrawerFolder("돈", listOf("토스", "KB Pay"))),
+        listOf("카카오톡", "메모"),
+    )
+    private val copyCategories: (String) -> Category? = { if (it == "카카오톡" || it == "라인") SOCIAL else categoryOf(it) }
+
+    @Test
+    fun movingAnAppFromOutsideLeavesTheOneAppFolderOfItsNameAlone() {
+        val proposed = Planner.keepFolders(copies, copyCategories, nameOf)
+        val moved = Planner.edit(copies, proposed, mapOf("카카오톡" to "돈"), emptyMap())
+        assertEquals(listOf(Step.AddToFolder(listOf("카카오톡"), "돈")), Planner.steps(copies, moved))
+        assertEquals(
+            DrawerLayout(listOf(copies.folders[0], DrawerFolder("돈", listOf("토스", "KB Pay", "카카오톡"))), listOf("메모")),
+            Planner.shown(copies, moved),
+        )
+    }
+
+    @Test
+    fun anAppInTwoFoldersStaysThereWhenItIsNotKnownWhichIsMeant() {
+        val both = DrawerLayout(copies.folders + DrawerFolder("친구", listOf("카카오톡", "라인")), listOf("메모"))
+        assertEquals(both, Planner.edit(both, both, mapOf("카카오톡" to "돈"), emptyMap()))
+    }
+
+    /** What the preview shows after picking [app] in [from] and moving it to [to], one tap after another. */
+    private fun tap(current: DrawerLayout, proposed: DrawerLayout, vararg taps: Triple<String, String?, String?>): DrawerLayout {
+        fun shown(edits: Edits) = Planner.shown(current, Planner.edit(current, proposed, edits.moves, edits.renames, edits.staying))
+        return shown(taps.fold(Edits()) { edits, (app, from, to) -> edits.moveApp(app, from, to, shown(edits)) })
+    }
+
+    @Test
+    fun aMoveTakesTheCopyThatWasPicked() {
+        val proposed = Planner.keepFolders(copies, copyCategories, nameOf)
+        // Picked in its folder, which falls apart; the other copy stays outside.
+        val picked = tap(copies, proposed, Triple("카카오톡", "혼자", "돈"))
+        assertEquals(listOf(DrawerFolder("돈", listOf("토스", "KB Pay", "카카오톡"))), picked.folders)
+        assertEquals(listOf("메모", "카카오톡"), picked.loose.sorted())
+        // Picked outside, and put back outside from there.
+        val same = listOf(
+            tap(copies, proposed, Triple("카카오톡", null, "돈"), Triple("카카오톡", "돈", null)),
+            // Picking the place it's in changes nothing.
+            tap(copies, proposed, Triple("카카오톡", "혼자", "혼자")),
+            tap(copies, proposed, Triple("카카오톡", null, null)),
+        )
+        for (shown in same) assertEquals(copies.folders to copies.loose.toSet(), shown.folders to shown.loose.toSet())
+    }
+
+    @Test
+    fun bothCopiesCanBeMovedOneByOne() {
+        val apps = DrawerLayout(emptyList(), listOf("카카오톡", "라인", "카카오톡", "토스", "KB Pay", "Notion", "Gmail"))
+        val proposed = Planner.rebuild(apps, copyCategories, nameOf)
+        val one = tap(apps, proposed, Triple("카카오톡", null, "finance"))
+        assertEquals(setOf("카카오톡", "라인"), one.folder("social")?.apps?.toSet())
+        assertEquals(setOf("토스", "KB Pay", "카카오톡"), one.folder("finance")!!.apps.toSet())
+        val two = tap(apps, proposed, Triple("카카오톡", null, "finance"), Triple("카카오톡", "social", "work"))
+        assertEquals(setOf("Notion", "Gmail", "카카오톡"), two.folder("work")!!.apps.toSet())
+        assertEquals(setOf("토스", "KB Pay", "카카오톡"), two.folder("finance")?.apps?.toSet())
+        assertEquals(listOf("라인"), two.loose)
+    }
+
+    @Test
+    fun aLateRebuildFilesNoMoreCopiesThanThereAre() {
+        val target = DrawerLayout(
+            listOf(DrawerFolder("social", listOf("라인", "카카오톡")), DrawerFolder("일", listOf("Notion", "Gmail", "카카오톡"))),
+            emptyList(),
+        )
+        assertEquals(target, Planner.fit(DrawerLayout(emptyList(), listOf("카카오톡", "카카오톡", "라인", "Notion", "Gmail")), target))
+        // One copy is gone since the preview; the other is in 일, which keeps it.
+        val now = DrawerLayout(listOf(DrawerFolder("일", listOf("카카오톡"))), listOf("라인", "Notion", "Gmail"))
+        assertEquals(listOf(Step.AddToFolder(listOf("Notion", "Gmail"), "일")), Planner.steps(now, Planner.fit(now, target)))
+    }
+
+    @Test
+    fun aFolderCanTakeTheNameOfOneThatWillNotBeMade() {
+        // social would hold two 카카오톡 and nothing else: it isn't made, and the preview doesn't show it.
+        val apps = DrawerLayout(emptyList(), listOf("카카오톡", "카카오톡", "토스", "KB Pay"))
+        val proposed = Planner.keepFolders(apps, copyCategories, nameOf)
+        val shown = Planner.shown(apps, Planner.edit(apps, proposed, emptyMap(), emptyMap()))
+        assertEquals(listOf("finance"), shown.folders.map { it.name })
+        val edits = Edits().renameFolder("finance", "social", shown.folders.map { it.name }.toSet())
+        val renamed = Planner.edit(apps, proposed, edits.moves, edits.renames)
+        assertEquals(listOf(Step.CreateFolder("social", listOf("토스", "KB Pay"))), Planner.steps(apps, renamed))
+        assertEquals(listOf(DrawerFolder("social", listOf("토스", "KB Pay"))), Planner.shown(apps, renamed).folders)
+    }
+
+    @Test
     fun undoRestoresTheSnapshot() {
         val after = Planner.rebuild(phone, categoryOf, nameOf)
         val back = Planner.steps(after, phone)

@@ -9,8 +9,11 @@ import androidx.datastore.preferences.preferencesDataStore
 import app.tidy.android.domain.Category
 import app.tidy.android.organize.DrawerLayout
 import app.tidy.android.organize.LayoutCodec
+import app.tidy.android.organize.UndoRecord
+import app.tidy.android.organize.UndoStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
@@ -24,27 +27,33 @@ enum class NewAppMode { ASK, AUTO, OFF }
  * folders, and the update-check flags the shared `update/` code expects
  * (same names as in WakeLink).
  */
-class SettingsRepository(context: Context) {
+class SettingsRepository(context: Context) : UndoStore {
     private val store = context.applicationContext.dataStore
 
     private fun <T> observe(read: (Preferences) -> T): Flow<T> = store.data.map(read).distinctUntilChanged()
 
     /** The apps screen before the last run that changed it; null once undone or never run. */
-    val undoSnapshot: Flow<DrawerLayout?> = observe { prefs -> prefs[UNDO_SNAPSHOT]?.let(LayoutCodec::decode) }
+    val undoSnapshot: Flow<DrawerLayout?> = observe(::snapshotIn)
 
-    suspend fun setUndoSnapshot(layout: DrawerLayout?) {
-        store.edit { prefs ->
-            if (layout == null) prefs.remove(UNDO_SNAPSHOT) else prefs[UNDO_SNAPSHOT] = LayoutCodec.encode(layout)
-        }
-    }
+    private fun snapshotIn(prefs: Preferences): DrawerLayout? = prefs[UNDO_SNAPSHOT]?.let(LayoutCodec::decode)
 
     /**
-     * Whether the last run finished. While it didn't, the undo snapshot is the
-     * state before that unfinished run, and a retry must not replace it with
-     * the half-done state.
+     * The undo snapshot and whether the last run finished. While it didn't, the
+     * snapshot is the state before that unfinished run, and a retry must not
+     * replace it with the half-done state.
      */
-    val lastRunFinished: Flow<Boolean> = observe { it[LAST_RUN_FINISHED] ?: true }
-    suspend fun setLastRunFinished(value: Boolean) = store.edit { it[LAST_RUN_FINISHED] = value }
+    override suspend fun load(): UndoRecord {
+        val prefs = store.data.first()
+        return UndoRecord(snapshotIn(prefs), prefs[LAST_RUN_FINISHED] ?: true)
+    }
+
+    /** Both in one edit, which returns once the file is synced to disk. */
+    override suspend fun save(record: UndoRecord) {
+        store.edit { prefs ->
+            if (record.snapshot == null) prefs.remove(UNDO_SNAPSHOT) else prefs[UNDO_SNAPSHOT] = LayoutCodec.encode(record.snapshot)
+            prefs[LAST_RUN_FINISHED] = record.lastRunFinished
+        }
+    }
 
     val newAppMode: Flow<NewAppMode> = observe { prefs ->
         prefs[NEW_APP_MODE]?.let { runCatching { NewAppMode.valueOf(it) }.getOrNull() } ?: NewAppMode.ASK

@@ -7,10 +7,12 @@ import app.tidy.android.TidyApplication
 import app.tidy.android.data.NewAppMode
 import app.tidy.android.data.SettingsRepository
 import app.tidy.android.oneui.Organizer
+import app.tidy.android.organize.DrawerFolder
 import app.tidy.android.organize.DrawerLayout
 import app.tidy.android.organize.Edits
 import app.tidy.android.organize.Planner
 import app.tidy.android.organize.Step
+import app.tidy.android.organize.UndoRecord
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,11 +29,21 @@ data class Preview(val current: DrawerLayout, val target: DrawerLayout, val step
 
     val newFolders: Set<String> get() = shown.folders.map { it.name }.toSet() - current.folders.map { it.name }.toSet()
 
-    /** Apps that end up somewhere other than where they are now. */
-    val changedApps: Set<String> by lazy {
-        fun where(layout: DrawerLayout, app: String) = layout.folders.firstOrNull { app in it.apps }?.name
-        current.allApps.filter { where(current, it) != where(shown, it) }.toSet()
+    /** The apps each place (folder name, null = outside any) gets that it doesn't have now; two of a name are two moves. */
+    private val arrivals: Map<String?, List<String>> by lazy {
+        fun DrawerLayout.at(place: String?) = if (place == null) loose else folders.filter { it.name == place }.flatMap { it.apps }
+        (shown.folders.map { it.name } + null).associateWith { place ->
+            current.at(place).fold(shown.at(place)) { rest, app -> rest - app }
+        }
     }
+
+    /** How many icons end up somewhere other than where they are now. */
+    val movedCount: Int get() = arrivals.values.sumOf { it.size }
+
+    /** The folders that get an app they don't have now. */
+    val changedFolders: List<DrawerFolder> get() = shown.folders.filter { arrivalsIn(it.name).isNotEmpty() }
+
+    fun arrivalsIn(place: String?): Set<String> = arrivals[place].orEmpty().toSet()
 }
 
 class TidyViewModel(app: Application) : AndroidViewModel(app) {
@@ -54,7 +66,7 @@ class TidyViewModel(app: Application) : AndroidViewModel(app) {
             Mode.KEEP -> Planner.keepFolders(current, categoryOf, nameOf)
             Mode.REBUILD -> Planner.rebuild(current, categoryOf, nameOf)
         }
-        val target = Planner.edit(current, proposed, edits.moves, edits.renames)
+        val target = Planner.edit(current, proposed, edits.moves, edits.renames, edits.staying)
         Preview(current, target, Planner.steps(current, target))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -63,12 +75,14 @@ class TidyViewModel(app: Application) : AndroidViewModel(app) {
         edits.value = Edits()
     }
 
-    fun moveApp(app: String, folder: String?) {
-        edits.value = edits.value.moveApp(app, folder)
+    /** Moves the [app] shown in the folder [from] to the folder [to] (null = outside any). */
+    fun moveApp(app: String, from: String?, to: String?) {
+        val shown = preview.value?.shown ?: return
+        edits.value = edits.value.moveApp(app, from, to, shown)
     }
 
     fun renameFolder(from: String, to: String) {
-        val taken = preview.value?.target?.folders?.map { it.name }?.toSet().orEmpty()
+        val taken = preview.value?.shown?.folders?.map { it.name }?.toSet().orEmpty()
         edits.value = edits.value.renameFolder(from, to, taken)
     }
 
@@ -81,7 +95,7 @@ class TidyViewModel(app: Application) : AndroidViewModel(app) {
         val previewed = preview.value ?: return false
         // Rebuilding replaces the folders whatever they are by then; keeping them has to respect new changes.
         val keep = mode.value == Mode.KEEP
-        return Organizer.apply { now -> if (keep) Planner.rebase(previewed.current, previewed.target, now) else previewed.target }
+        return Organizer.apply { now -> if (keep) Planner.rebase(previewed.current, previewed.target, now) else Planner.fit(now, previewed.target) }
     }
 
     fun undo() {
@@ -90,10 +104,7 @@ class TidyViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Drops the undo snapshot without restoring it. */
     fun forgetUndo() {
-        viewModelScope.launch {
-            settings.setUndoSnapshot(null)
-            settings.setLastRunFinished(true)
-        }
+        viewModelScope.launch { settings.save(UndoRecord(snapshot = null, lastRunFinished = true)) }
     }
 
     fun stop() = Organizer.stop()

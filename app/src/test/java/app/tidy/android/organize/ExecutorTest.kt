@@ -1,6 +1,11 @@
 package app.tidy.android.organize
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -50,6 +55,17 @@ class FakeDrawer(var layout: DrawerLayout, private val failOn: Step? = null) : D
     private fun act(step: Step, block: () -> Boolean): Boolean {
         if (step == failOn) return false
         return block().also { if (it) done += step }
+    }
+}
+
+/** The undo record in memory; [log] tells when it was written, among the steps. */
+class FakeStore(var record: UndoRecord = UndoRecord(null, true), val log: MutableList<String> = mutableListOf()) : UndoStore {
+    override suspend fun load() = record
+
+    override suspend fun save(record: UndoRecord) {
+        yield() // Writing takes a while; a cancelled caller doesn't get to it.
+        this.record = record
+        log += "finished=${record.lastRunFinished}"
     }
 }
 
@@ -324,6 +340,123 @@ class ExecutorTest {
         val finished = lastRunFinishedAfter(nothing, result) ?: false
         assertEquals(before, snapshotToKeep(older = before, lastRunFinished = finished, current = target))
         assertEquals(true, lastRunFinishedAfter(Plan(Planner.steps(before, target)), RunResult.Done))
+    }
+
+    /**
+     * Runs [plan] on [drawer] the way the service does, but the service or the
+     * whole app is gone after [cutAfter] steps: nothing after that runs.
+     */
+    private fun cutOff(drawer: FakeDrawer, store: FakeStore, plan: Plan, undo: Boolean, cutAfter: Int) = runBlocking {
+        runCatching {
+            store.recording(plan, drawer.layout, undo) {
+                Executor(drawer).run(plan, onProgress = { done, _ ->
+                    store.log += "step $done"
+                    if (done == cutAfter) throw CancellationException("cut off")
+                })
+            }
+        }.also { assertEquals(true, it.isFailure) }
+    }
+
+    private fun organize(drawer: FakeDrawer, store: FakeStore, to: DrawerLayout) = runBlocking {
+        val plan = Plan(Planner.steps(drawer.layout, to))
+        store.recording(plan, drawer.layout, undo = false) { Executor(drawer).run(plan) }
+    }
+
+    @Test
+    fun aRunCutOffAnywhereKeepsTheSnapshotItStartedFrom() {
+        val plan = Plan(Planner.steps(before, target))
+        val earlier = DrawerLayout(emptyList(), before.allApps)
+        for (cutAfter in 0 until plan.steps.size) {
+            // The run before this one finished, so its snapshot makes way for this one's.
+            val store = FakeStore(UndoRecord(earlier, lastRunFinished = true))
+            val drawer = FakeDrawer(before)
+            cutOff(drawer, store, plan, undo = false, cutAfter)
+            assertEquals(UndoRecord(before, lastRunFinished = false), store.record)
+            // It was on disk before the first step: the app may be gone at any time.
+            assertEquals(listOf("finished=false", "step 0"), store.log.take(2))
+
+            // Organizing the half-done screen, once that finishes, still undoes to the original.
+            organize(drawer, store, target)
+            assertEquals(UndoRecord(before, lastRunFinished = true), store.record)
+            // After that, a run is undone to what it started from again.
+            organize(drawer, store, before)
+            assertEquals(target.folders.toSet(), store.record.snapshot!!.folders.toSet())
+        }
+    }
+
+    @Test
+    fun anUndoCutOffAnywhereKeepsItsSnapshot() {
+        val organized = before.after(Planner.steps(before, target))
+        val plan = Planner.undoPlan(organized, before)
+        for (cutAfter in 0 until plan.steps.size) {
+            val store = FakeStore(UndoRecord(before, lastRunFinished = true))
+            val drawer = FakeDrawer(organized)
+            cutOff(drawer, store, plan, undo = true, cutAfter)
+            assertEquals(UndoRecord(before, lastRunFinished = false), store.record)
+            assertEquals("finished=false", store.log.first())
+            organize(drawer, store, DrawerLayout(listOf(DrawerFolder("전부", before.allApps)), emptyList()))
+            assertEquals(before, store.record.snapshot)
+        }
+    }
+
+    @Test
+    fun aRunWithNothingToDoLeavesTheRecordAlone() = runBlocking {
+        for (record in listOf(UndoRecord(before, false), UndoRecord(before, true), UndoRecord(null, true))) {
+            val store = FakeStore(record)
+            store.recording(Plan(emptyList()), target, undo = false) { assertEquals(record, store.record); RunResult.Done }
+            assertEquals(record, store.record)
+        }
+    }
+
+    @Test
+    fun anUndoClearsTheSnapshotOnlyWhenEverythingLanded() = runBlocking {
+        val plan = Plan(Planner.steps(target, before))
+        val step = plan.steps.last()
+        val results = listOf(RunResult.Done, RunResult.DoneExcept(step), RunResult.Failed(step, 1, 2), RunResult.Stopped(1, 2))
+        val records = results.map { result -> FakeStore(UndoRecord(before, true)).also { it.recording(plan, target, undo = true) { result } }.record }
+        assertEquals(listOf(UndoRecord(null, true), UndoRecord(before, true), UndoRecord(before, false), UndoRecord(before, false)), records)
+    }
+
+    @Test
+    fun theEndOfARunIsStoredEvenIfTheServiceIsUnboundJustThen() = runBlocking {
+        val store = FakeStore()
+        launch {
+            store.recording(Plan(Planner.steps(before, target)), before, undo = false) {
+                currentCoroutineContext().cancel()
+                RunResult.Done
+            }
+        }.join()
+        assertEquals(UndoRecord(before, lastRunFinished = true), store.record)
+    }
+
+    @Test
+    fun undoGivesAOneAppFolderItsNameBackFromANewFolder() {
+        // Sorting renamed social, holding one 메모, to work, and made a new social.
+        val before = DrawerLayout(listOf(DrawerFolder("social", listOf("메모"))), listOf("메모", "라인", "카카오톡"))
+        val after = organize(before, DrawerLayout(listOf(DrawerFolder("work", listOf("메모", "메모")), DrawerFolder("social", listOf("라인", "카카오톡"))), emptyList()))
+        assertEquals(listOf(DrawerFolder("work", listOf("메모")), DrawerFolder("social", listOf("라인", "카카오톡"))), after.folders)
+        val undone = undo(after, before)
+        assertEquals(before.folders, undone.folders)
+        assertEquals(before.loose.sorted(), undone.loose.sorted())
+
+        // The same when the new one is a folder of the user's under another name.
+        val renamed = DrawerLayout(listOf(before.folders[0], DrawerFolder("친구", listOf("라인", "카카오톡"))), listOf("메모"))
+        assertEquals(renamed.folders.toSet(), undo(after, renamed).folders.toSet())
+    }
+
+    @Test
+    fun undoDoesNotBreakUpAOneAppFolderForItsName() {
+        // 돈 was renamed to 지갑, and another one-app folder has its name now: that couldn't be made again.
+        val before = DrawerLayout(listOf(DrawerFolder("돈", listOf("토스"))), listOf("KB Pay"))
+        val now = DrawerLayout(listOf(DrawerFolder("지갑", listOf("토스")), DrawerFolder("돈", listOf("KB Pay"))), emptyList())
+        assertEquals(listOf(DrawerFolder("돈", listOf("KB Pay", "토스"))), undo(now, before).folders)
+    }
+
+    @Test
+    fun undoKeepsAFolderOfTwoAppsOfTheSameNameThatTheRunAddedTo() {
+        val before = DrawerLayout(listOf(DrawerFolder("톡", listOf("카카오톡", "카카오톡"))), listOf("메모"))
+        val after = organize(before, DrawerLayout(listOf(DrawerFolder("톡", listOf("카카오톡", "카카오톡", "메모"))), emptyList()))
+        assertEquals(after, undo(after, before))
     }
 
     @Test
