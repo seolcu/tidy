@@ -21,13 +21,16 @@ import kotlinx.coroutines.launch
 /** How to organize: file loose apps into the user's folders, or start over. */
 enum class Mode { KEEP, REBUILD }
 
+/** [target] is what applying plans for; [shown] is what that will make of it, for the screen. */
 data class Preview(val current: DrawerLayout, val target: DrawerLayout, val steps: List<Step>) {
-    val newFolders: Set<String> get() = target.folders.map { it.name }.toSet() - current.folders.map { it.name }.toSet()
+    val shown: DrawerLayout = Planner.shown(current, target)
+
+    val newFolders: Set<String> get() = shown.folders.map { it.name }.toSet() - current.folders.map { it.name }.toSet()
 
     /** Apps that end up somewhere other than where they are now. */
     val changedApps: Set<String> by lazy {
         fun where(layout: DrawerLayout, app: String) = layout.folders.firstOrNull { app in it.apps }?.name
-        current.allApps.filter { where(current, it) != where(target, it) }.toSet()
+        current.allApps.filter { where(current, it) != where(shown, it) }.toSet()
     }
 }
 
@@ -75,10 +78,10 @@ class TidyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun apply(): Boolean {
-        val shown = preview.value ?: return false
+        val previewed = preview.value ?: return false
         // Rebuilding replaces the folders whatever they are by then; keeping them has to respect new changes.
         val keep = mode.value == Mode.KEEP
-        return Organizer.apply { now -> if (keep) Planner.rebase(shown.current, shown.target, now) else shown.target }
+        return Organizer.apply { now -> if (keep) Planner.rebase(previewed.current, previewed.target, now) else previewed.target }
     }
 
     fun undo() {
