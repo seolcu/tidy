@@ -18,7 +18,20 @@ sealed interface RunResult {
     data class Stopped(val done: Int, val total: Int) : RunResult
     /** [step] didn't land; nothing after it was tried. */
     data class Failed(val step: Step, val done: Int, val total: Int) : RunResult
+    /** Everything sure was done, but [step], one of [Plan.unsure], didn't land; nothing after it was tried. */
+    data class DoneExcept(val step: Step) : RunResult
+
+    /** Whether the run came to its end, rather than leaving things half done. */
+    val finished: Boolean get() = this is Done || this is DoneExcept
 }
+
+/**
+ * What undo goes back to once a run has organized [current]: [current] itself,
+ * unless the last run didn't finish. Then [current] is only half done, and the
+ * [older] snapshot, from before that run, stays.
+ */
+fun snapshotToKeep(older: DrawerLayout?, lastRunFinished: Boolean, current: DrawerLayout): DrawerLayout =
+    older.takeUnless { lastRunFinished } ?: current
 
 /**
  * Runs a plan one step at a time and stops at the first step that doesn't
@@ -28,10 +41,11 @@ sealed interface RunResult {
 class Executor(private val driver: DrawerDriver) {
 
     suspend fun run(
-        steps: List<Step>,
+        plan: Plan,
         shouldStop: () -> Boolean = { false },
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): RunResult {
+        val steps = plan.steps
         onProgress(0, steps.size)
         steps.forEachIndexed { i, step ->
             if (shouldStop()) return RunResult.Stopped(i, steps.size)
@@ -41,7 +55,7 @@ class Executor(private val driver: DrawerDriver) {
                 is Step.AddToFolder -> driver.addToFolder(step.apps, step.folder)
                 is Step.CreateFolder -> driver.createFolder(step.name, step.apps)
             }
-            if (!ok) return RunResult.Failed(step, i, steps.size)
+            if (!ok) return if (i < plan.sure.size) RunResult.Failed(step, i, steps.size) else RunResult.DoneExcept(step)
             onProgress(i + 1, steps.size)
         }
         return RunResult.Done

@@ -196,14 +196,20 @@ the preview's hand edits. `Planner.steps(current, target)` is the one diff
 for all of it: a folder survives when the target folder of the same name still
 holds all its apps (the rest are added); otherwise it's dissolved and
 remade -- unless a current folder holds exactly a wanted folder's apps,
-which is just renamed. Undo is `Planner.undoSteps(current, snapshot)`:
+which is just renamed. Undo is `Planner.undoPlan(current, snapshot)`:
 `steps`, except that a one-app folder the run added to is left as is (Tidy
 can't make a one-app folder or take an app out of one), as long as every app
 `steps` would put back into a folder still gets there. When applying
 re-reads the screen, `Planner.rebase` carries a "keep" preview over to it:
 only the previewed moves that still fit. Labels can repeat (Dual Messenger),
-so count them, and don't move one that's ambiguous. One UI has no nested
-folders and Tidy never makes any.
+so count them, and don't move one that's ambiguous. A read shows two of a
+name in one place as one, so a missing copy may be there after all (whether
+`LauncherApps` lists Dual Messenger copies is unchecked): undo puts such a
+folder back without it and tries adding it last (`Plan.unsure`), never
+dissolving anything on the chance. If that fails, the undo counts as done in
+part: its snapshot is kept for another try, but as the run did finish, the
+next organizing run replaces it. One UI has no nested folders and Tidy never
+makes any.
 
 ### App list
 

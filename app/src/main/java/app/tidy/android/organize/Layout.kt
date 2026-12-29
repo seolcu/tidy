@@ -32,19 +32,28 @@ sealed interface Step {
     }
 }
 
+/** What to do on the apps screen: [sure], then [unsure], steps that may turn out not to be possible. */
+data class Plan(val sure: List<Step>, val unsure: List<Step> = emptyList()) {
+    val steps: List<Step> get() = sure + unsure
+}
+
 /**
  * The apps screen after [steps] -- what a run leaves behind, so it needn't
- * be read again (every step is checked on screen as it's done).
+ * be read again (every step is checked on screen as it's done). A step moves
+ * one icon per name; others of that name (Dual Messenger) stay where they are.
  */
 fun DrawerLayout.after(steps: List<Step>): DrawerLayout = steps.fold(this) { l, step ->
     when (step) {
         is Step.Dissolve -> l.folder(step.folder)?.let { f -> DrawerLayout(l.folders - f, l.loose + f.apps) } ?: l
         is Step.RenameFolder -> l.copy(folders = l.folders.map { if (it.name == step.from) it.copy(name = step.to) else it })
         is Step.AddToFolder -> DrawerLayout(
-            l.folders.map { if (it.name == step.folder) it.copy(apps = it.apps + step.apps) else it },
-            l.loose - step.apps.toSet(),
+            l.folders.map { if (it.name == step.folder) it.copy(apps = it.apps + step.apps.distinct()) else it },
+            step.apps.distinct().fold(l.loose) { loose, app -> loose - app },
         )
-        is Step.CreateFolder -> DrawerLayout(l.folders + DrawerFolder(step.name, step.apps), l.loose - step.apps.toSet())
+        is Step.CreateFolder -> DrawerLayout(
+            l.folders + DrawerFolder(step.name, step.apps.distinct()),
+            step.apps.distinct().fold(l.loose) { loose, app -> loose - app },
+        )
     }
 }
 
