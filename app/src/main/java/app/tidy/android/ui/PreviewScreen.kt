@@ -60,7 +60,8 @@ fun PreviewScreen(vm: TidyViewModel, onBack: () -> Unit, onApplied: () -> Unit) 
     val work by vm.work.collectAsStateWithLifecycle()
     val preview by vm.preview.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
-    var moving by remember { mutableStateOf<String?>(null) }
+    /** The app being moved, and the folder it was picked in (null = outside any). */
+    var moving by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var renaming by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf(false) }
 
@@ -112,18 +113,18 @@ fun PreviewScreen(vm: TidyViewModel, onBack: () -> Unit, onApplied: () -> Unit) 
             val creates = p.steps.count { it is Step.CreateFolder }
             Text(
                 if (p.steps.isEmpty()) stringResource(R.string.preview_nothing)
-                else stringResource(R.string.preview_summary, p.changedApps.size, creates, dissolves),
+                else stringResource(R.string.preview_summary, p.movedCount, creates, dissolves),
                 style = MaterialTheme.typography.titleSmall,
             )
 
             // In "keep", only the folders that change are worth showing.
-            val shown = if (mode == Mode.KEEP) p.shown.folders.filter { f -> f.apps.any { it in p.changedApps } } else p.shown.folders
+            val shown = if (mode == Mode.KEEP) p.changedFolders else p.shown.folders
             shown.forEach { folder ->
                 FolderCard(
                     folder = folder,
                     isNew = folder.name in p.newFolders,
-                    changed = p.changedApps,
-                    onApp = { moving = it },
+                    changed = p.arrivalsIn(folder.name),
+                    onApp = { moving = it to folder.name },
                     onRename = { renaming = folder.name }.takeIf { folder.name in p.newFolders },
                 )
             }
@@ -131,8 +132,8 @@ fun PreviewScreen(vm: TidyViewModel, onBack: () -> Unit, onApplied: () -> Unit) 
                 FolderCard(
                     folder = DrawerFolder(stringResource(R.string.preview_loose), p.shown.loose),
                     isNew = false,
-                    changed = p.changedApps,
-                    onApp = { moving = it },
+                    changed = p.arrivalsIn(null),
+                    onApp = { moving = it to null },
                     onRename = null,
                 )
             }
@@ -147,13 +148,13 @@ fun PreviewScreen(vm: TidyViewModel, onBack: () -> Unit, onApplied: () -> Unit) 
             ) { Text(pluralStringResource(R.plurals.preview_apply, p.steps.size, p.steps.size)) }
         }
 
-        moving?.let { app ->
+        moving?.let { (app, from) ->
             MoveSheet(
                 app = app,
                 folders = p.shown.folders.map { it.name },
-                current = p.shown.folders.firstOrNull { app in it.apps }?.name,
+                current = from,
                 onPick = {
-                    vm.moveApp(app, it)
+                    vm.moveApp(app, from, it)
                     moving = null
                 },
                 onDismiss = { moving = null },
@@ -162,7 +163,7 @@ fun PreviewScreen(vm: TidyViewModel, onBack: () -> Unit, onApplied: () -> Unit) 
         renaming?.let { name ->
             RenameDialog(
                 name = name,
-                takenNames = p.target.folders.map { it.name }.toSet() - name,
+                takenNames = p.shown.folders.map { it.name }.toSet() - name,
                 onDone = {
                     vm.renameFolder(name, it)
                     renaming = null

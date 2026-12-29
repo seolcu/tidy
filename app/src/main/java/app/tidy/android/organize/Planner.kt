@@ -8,17 +8,30 @@ import app.tidy.android.domain.buildFolders
  * proposed folder (null = outside any folder), [renames] renames proposed
  * folders. Both maps are keyed by Tidy's proposed folder names, while the
  * screen passes the currently shown (possibly already renamed) folder names.
+ * [staying] is for a moved app that shares its name with others (Dual
+ * Messenger): the proposed folders its other copies stay in.
  */
 data class Edits(
     val moves: Map<String, String?> = emptyMap(),
     val renames: Map<String, String> = emptyMap(),
+    val staying: Map<String, Set<String>> = emptyMap(),
 ) {
     /** Proposed folder name behind a name currently shown in the preview. */
     fun proposedName(shown: String): String =
         renames.entries.firstOrNull { it.value == shown }?.key ?: shown
 
     fun moveApp(app: String, shownFolder: String?): Edits =
-        copy(moves = moves + (app to shownFolder?.let(::proposedName)))
+        copy(moves = moves + (app to shownFolder?.let(::proposedName)), staying = staying - app)
+
+    /**
+     * Moves the [app] picked in the folder [from] (null = outside any) of the
+     * [shown] layout to [to]. Any others of its name stay where they're shown.
+     */
+    fun moveApp(app: String, from: String?, to: String?, shown: DrawerLayout): Edits {
+        if (from == to && shown.allApps.count { it == app } > 1) return this
+        val others = shown.folders.filter { app in it.apps && it.name != from }.map { proposedName(it.name) }
+        return moveApp(app, to).copy(staying = staying + (app to others.toSet()))
+    }
 
     /**
      * Renames the folder currently shown as [from] to [to] (trimmed).
@@ -104,7 +117,11 @@ object Planner {
      * unless it's the user's own folder in [current] and still holds all the
      * apps it has there (what's read as one app can be more: labels repeat, as
      * with Dual Messenger copies).
-     * Moves for apps not in [target] are ignored, and a rename that is blank or
+     * With several icons of a name in different places, a move is for one of
+     * them: the folders in [staying] keep theirs. A name missing there means an
+     * icon outside any folder is meant, so every folder with one keeps it; if
+     * there's none outside, the move is ignored, as it is for apps not in
+     * [target]. A rename that is blank or
      * would collide with another kept folder's name is ignored so the resulting
      * layout never has duplicate folder names.
      */
@@ -113,24 +130,53 @@ object Planner {
         target: DrawerLayout,
         moves: Map<String, String?>,
         renames: Map<String, String>,
+        staying: Map<String, Set<String>> = emptyMap(),
     ): DrawerLayout {
         val present = target.allApps.toSet()
-        val validMoves = moves.filterKeys { it in present }
-        val folders = target.folders.map { f -> f.copy(apps = f.apps.filter { it !in validMoves }) }.toMutableList()
+        val stay = moves.filterKeys { it in present }.mapValues { (app, to) -> foldersStaying(current, target, app, to, staying[app]) }
+        val validMoves = moves.filterKeys { stay[it] != null }
+        val folders = target.folders.map { f -> f.copy(apps = f.apps.filter { it !in validMoves || f.name in stay[it]!! }) }.toMutableList()
         val loose = target.loose.filter { it !in validMoves }.toMutableList()
-        for ((app, folder) in validMoves) {
-            val i = folders.indexOfFirst { it.name == folder }
-            if (i >= 0) folders[i] = folders[i].copy(apps = folders[i].apps + app) else loose += app
+        for ((app, to) in validMoves) {
+            for (name in stay[app]!! + setOfNotNull(to)) {
+                val i = folders.indexOfFirst { it.name == name }
+                if (i >= 0 && app !in folders[i].apps) folders[i] = folders[i].copy(apps = folders[i].apps + app)
+            }
+            repeat(target.allApps.count { it == app } - folders.sumOf { f -> f.apps.count { it == app } }) { loose += app }
         }
-        val (kept, tooSmall) = folders.partition { f ->
+        var (kept, tooSmall) = folders.partition { f ->
             f.apps.size >= 2 || current.folder(f.name)?.let { f.apps.containsAll(it.apps) } == true
         }
-        val resolvedNames = resolveRenames(kept.map { it.name }, renames)
-        return DrawerLayout(
-            folders = kept.zip(resolvedNames) { f, name -> f.copy(name = name) },
-            loose = loose + tooSmall.flatMap { it.apps },
-        )
+        val newNames = renames.values.map { it.trim() }.toSet()
+        while (true) {
+            val resolvedNames = resolveRenames(kept.map { it.name }, renames)
+            val result = DrawerLayout(
+                folders = kept.zip(resolvedNames) { f, name -> f.copy(name = name) },
+                loose = loose + tooSmall.flatMap { it.apps },
+            )
+            // A folder that won't be made (two of a name in it) isn't seen in the preview, so it can't deny another its name.
+            val made = shown(current, result).folders.map { it.name }.toSet()
+            val notMade = kept.filterIndexed { i, _ -> resolvedNames[i] !in made && resolvedNames[i] in newNames }
+            if (notMade.isEmpty()) return result
+            kept = kept - notMade.toSet()
+            tooSmall = tooSmall + notMade
+        }
     }
+
+    /**
+     * The folders that keep their [app] when one of its name is moved to [to]:
+     * those [picked], or else all that have one in [target]. Null when that
+     * leaves no icon to move.
+     */
+    private fun foldersStaying(current: DrawerLayout, target: DrawerLayout, app: String, to: String?, picked: Set<String>?): Set<String>? {
+        val icons = current.icons(app)
+        if (icons <= 1 && picked.isNullOrEmpty()) return emptySet()
+        val stay = target.folders.filter { if (picked == null) app in it.apps else it.name in picked }.map { it.name }.toSet()
+        return stay.takeIf { (stay + setOfNotNull(to)).size <= icons }
+    }
+
+    /** Icons named [app] that can be in different places; those in one folder can't be told apart, and count as one. */
+    private fun DrawerLayout.icons(app: String): Int = folders.count { app in it.apps } + loose.count { it == app }
 
     /**
      * Applies trimmed non-blank [renames] to [names] without creating duplicate
@@ -190,6 +236,19 @@ object Planner {
     }
 
     /**
+     * A "sort from scratch" [target] for [now], the screen as it is when
+     * applying: where it wants copies of an app (Dual Messenger) in more folders
+     * than [now] has icons of it, the ones that have it now come first and the
+     * last go without, rather than the run stopping there.
+     */
+    fun fit(now: DrawerLayout, target: DrawerLayout): DrawerLayout {
+        val without = target.folders.flatMap { it.apps }.distinct().filter { it in now.allApps }.associateWith { app ->
+            target.folders.filter { app in it.apps }.sortedByDescending { now.folder(it.name)?.apps.orEmpty().contains(app) }.drop(now.icons(app)).toSet()
+        }
+        return target.copy(folders = target.folders.map { f -> f.copy(apps = f.apps.filter { f !in without[it].orEmpty() }) })
+    }
+
+    /**
      * Steps from [current] to [target], touching as little as possible. A
      * current folder survives when the target has a folder of the same name
      * that still holds all its apps (missing ones are moved in); any other
@@ -242,7 +301,7 @@ object Planner {
         val after = current.after(steps(current, target))
         val folders = target.folders.mapNotNull { goal ->
             val real = after.folder(goal.name) ?: return@mapNotNull null
-            goal.copy(apps = goal.apps.distinct().filter { it in real.apps })
+            goal.copy(apps = goal.apps.distinct().flatMap { app -> real.apps.filter { it == app } })
         }
         val outside = current.allApps.toMutableList()
         folders.forEach { folder -> folder.apps.forEach(outside::remove) }
@@ -253,7 +312,8 @@ object Planner {
     /**
      * Steps that put [snapshot] back: [steps], except that a folder it wants
      * with a single app isn't dissolved for holding others too (the run added
-     * them), or for having been renamed since. Tidy can neither take an app out
+     * them), or for having been renamed since (a folder that took its name makes
+     * way, if it can be made again by hand). Tidy can neither take an app out
      * of a folder nor make a one-app folder, so dissolving one loses it for
      * good; the extra apps stay in it instead. Only when every app [steps]
      * would put into a folder still gets there: apps that came from another
@@ -293,21 +353,31 @@ object Planner {
                 current.folders.filter { it.name in dissolved && it.name !in left }.sumOf { f -> f.apps.count { it == app } }
 
         val left = mutableMapOf<String, DrawerFolder>()
-        for (goal in reachable.folders.filter { it.apps.size == 1 }) {
-            val folder = current.folder(goal.name)
-                ?: current.folders.firstOrNull { snapshot.folder(it.name) == null && it.name !in left && it.apps == goal.apps }
+        fun renamed(goal: DrawerFolder): DrawerFolder? =
+            current.folders.firstOrNull { snapshot.folder(it.name) == null && it.name !in left && it.apps.toSet() == goal.apps.toSet() }
+        val alone = reachable.folders.filter { it.apps.distinct().size == 1 }
+        // A renamed folder first goes to a goal whose name isn't taken.
+        for (goal in alone.sortedBy { current.folder(it.name) != null && renamed(it) != null }) {
+            val named = current.folder(goal.name)
+            val makesWay = named == null || named.apps.distinct().size >= 2 && goal.apps.first() !in named.apps && plain.any { it.frees(goal.name) }
+            val folder = listOfNotNull(if (makesWay) renamed(goal) else null, named)
+                .firstOrNull { f -> f.name in dissolved && f.apps.all { spare(it, left + (f.name to goal)) >= 0 } }
                 ?: continue
-            if (folder.name in dissolved && folder.apps.all { spare(it, left + (folder.name to goal)) >= 0 }) left[folder.name] = goal
+            left[folder.name] = goal
         }
         val renames = left.filter { (name, goal) -> name != goal.name }.map { (name, goal) -> Step.RenameFolder(name, goal.name) }
-        val adds = left.filter { (name, goal) -> goal.apps.single() !in current.folder(name)!!.apps }.values
-            .groupBy { it.apps.single() }
+        val adds = left.filter { (name, goal) -> goal.apps.first() !in current.folder(name)!!.apps }.values
+            .groupBy { it.apps.first() }
             // Two folders can want apps of the same name: no more adds than there are icons.
             .flatMap { (app, goals) -> goals.take(maxOf(0, spare(app, left))) }
-            .map { Step.AddToFolder(it.apps, it.name) }
-        val sure = renames + plain.filterNot { it is Step.Dissolve && it.folder in left } + adds
+            .map { Step.AddToFolder(it.apps.distinct(), it.name) }
+        val (first, rest) = plain.filterNot { it is Step.Dissolve && it.folder in left }.partition { step -> renames.any { step.frees(it.to) } }
+        val sure = first + renames + rest + adds
         return Plan(sure, tries(current.after(sure), short))
     }
+
+    /** Whether no folder is called [name] any more after this step. */
+    private fun Step.frees(name: String): Boolean = this is Step.Dissolve && folder == name || this is Step.RenameFolder && from == name
 
     /** A folder [undoPlan] may not get complete: [step] would put apps into it, but only [found] are seen outside. */
     private class ShortFolder(val goal: DrawerFolder, val step: Step, val found: List<String>, missing: List<String>, val sameName: Boolean) {

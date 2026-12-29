@@ -182,7 +182,12 @@ screen takes ~15 s and each new folder ~10 s on the S24.
 The undo snapshot is the screen before the first run of a series that
 didn't finish (`lastRunFinished`): retrying an interrupted run must not
 replace it with the half-done state (that happened once and lost the
-user's original folders). A run with no steps leaves `lastRunFinished` as it
+user's original folders). `UndoStore.recording` wraps every run, undo too: it
+stores the snapshot and "not finished" in one write that's on disk before the
+first step, and the outcome after the last, so a run cut off in between (the
+service unbound, the process killed) counts as unfinished. One cut off before
+its first step landed does as well: there's no telling, and keeping the older
+snapshot is the safe side. A run with no steps leaves `lastRunFinished` as it
 was, for the same reason.
 
 ### Planning (`organize/`)
@@ -193,18 +198,24 @@ apps). `Planner.keepFolders` files loose apps into the user's folders --
 folder without a majority is left alone -- or into a new folder when two
 or more share an uncovered category. `Planner.rebuild` ignores the user's
 folders and sorts everything by Tidy's categories. `Planner.edit` applies
-the preview's hand edits. `Planner.steps(current, target)` is the one diff
+the preview's hand edits; for an app with a copy of the same name elsewhere,
+only the icon picked moves (`Edits.staying` has the folders the others stay
+in). `Planner.steps(current, target)` is the one diff
 for all of it: a folder survives when the target folder of the same name still
 holds all its apps (the rest are added); otherwise it's dissolved and
 remade -- unless a current folder holds exactly a wanted folder's apps,
 which is just renamed. A step moves one icon per name, so a new folder needs
 two different names, and the preview shows `Planner.shown(current, target)`
-(what the steps will leave) rather than the target itself. Undo is `Planner.undoPlan(current, snapshot)`:
+(what the steps will leave) rather than the target itself, and counts moves
+per icon, not per name (`Preview`). Undo is `Planner.undoPlan(current, snapshot)`:
 `steps`, except that a one-app folder the run added to is left as is (Tidy
 can't make a one-app folder or take an app out of one), as long as every app
-`steps` would put back into a folder still gets there. When applying
+`steps` would put back into a folder still gets there. One renamed since gets
+its name back; a folder that has that name now is dissolved first, unless it
+holds a single app itself. When applying
 re-reads the screen, `Planner.rebase` carries a "keep" preview over to it:
-only the previewed moves that still fit. Labels can repeat (Dual Messenger),
+only the previewed moves that still fit (`Planner.fit` only drops copies that
+are gone from a "rebuild" one). Labels can repeat (Dual Messenger),
 so count them, and don't move one that's ambiguous. A read shows two of a
 name in one place as one, so a missing copy may be there after all (whether
 `LauncherApps` lists Dual Messenger copies is unchecked): undo puts such a

@@ -18,8 +18,7 @@ import app.tidy.android.organize.Plan
 import app.tidy.android.organize.Planner
 import app.tidy.android.organize.RunResult
 import app.tidy.android.organize.after
-import app.tidy.android.organize.lastRunFinishedAfter
-import app.tidy.android.organize.snapshotToKeep
+import app.tidy.android.organize.recording
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,7 +78,6 @@ class OrganizerService : AccessibilityService() {
 
     /** Runs the plan [planFor] makes for the current layout; [undoTo] is the snapshot when undoing, null for a run that can be undone. */
     fun organize(undoTo: DrawerLayout? = null, planFor: (current: DrawerLayout) -> Plan) {
-        val saveUndo = undoTo == null
         scope.launch {
             val current = Organizer.freshRead() ?: run {
                 Organizer.setWork(Work.Reading)
@@ -92,26 +90,22 @@ class OrganizerService : AccessibilityService() {
             }
             val plan = planFor(current)
             val steps = plan.steps
-            if (saveUndo && steps.isNotEmpty()) {
-                settings.setUndoSnapshot(snapshotToKeep(settings.undoSnapshot.first(), settings.lastRunFinished.first(), current))
+            val result = settings.recording(plan, current, undo = undoTo != null) {
+                Executor(drawer).run(
+                    plan,
+                    shouldStop = Organizer::consumeStop,
+                    onProgress = { done, total ->
+                        Organizer.setWork(Work.Organizing(done, total))
+                        showProgress(done, total)
+                    },
+                )
             }
-            val result = Executor(drawer).run(
-                plan,
-                shouldStop = Organizer::consumeStop,
-                onProgress = { done, total ->
-                    Organizer.setWork(Work.Organizing(done, total))
-                    showProgress(done, total)
-                },
-            )
             hideProgress()
-            // Kept unless every step landed, so what didn't (an unsure step too) can be tried again.
-            if (!saveUndo && result == RunResult.Done) settings.setUndoSnapshot(null)
-            lastRunFinishedAfter(plan, result)?.let { settings.setLastRunFinished(it) }
             // Each step was checked as it was done, so the outcome is known; after a
             // stop or failure, make the next run read the screen again.
             Organizer.setLastRead(if (result == RunResult.Done) current.after(steps) else null)
             val partial = undoTo != null && !Planner.isRestored(current.after(steps), undoTo)
-            Organizer.setWork(Work.Finished(result, undo = !saveUndo, partial = partial))
+            Organizer.setWork(Work.Finished(result, undo = undoTo != null, partial = partial))
             backToTidy()
         }
     }
