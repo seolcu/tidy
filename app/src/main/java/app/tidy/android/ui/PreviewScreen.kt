@@ -117,7 +117,7 @@ fun PreviewScreen(vm: TidyViewModel, onBack: () -> Unit, onApplied: () -> Unit) 
             )
 
             // In "keep", only the folders that change are worth showing.
-            val shown = if (mode == Mode.KEEP) p.target.folders.filter { f -> f.apps.any { it in p.changedApps } } else p.target.folders
+            val shown = if (mode == Mode.KEEP) p.shown.folders.filter { f -> f.apps.any { it in p.changedApps } } else p.shown.folders
             shown.forEach { folder ->
                 FolderCard(
                     folder = folder,
@@ -127,9 +127,9 @@ fun PreviewScreen(vm: TidyViewModel, onBack: () -> Unit, onApplied: () -> Unit) 
                     onRename = { renaming = folder.name }.takeIf { folder.name in p.newFolders },
                 )
             }
-            if (p.target.loose.isNotEmpty()) {
+            if (p.shown.loose.isNotEmpty()) {
                 FolderCard(
-                    folder = DrawerFolder(stringResource(R.string.preview_loose), p.target.loose),
+                    folder = DrawerFolder(stringResource(R.string.preview_loose), p.shown.loose),
                     isNew = false,
                     changed = p.changedApps,
                     onApp = { moving = it },
@@ -150,8 +150,8 @@ fun PreviewScreen(vm: TidyViewModel, onBack: () -> Unit, onApplied: () -> Unit) 
         moving?.let { app ->
             MoveSheet(
                 app = app,
-                folders = p.target.folders.map { it.name },
-                current = p.target.folders.firstOrNull { app in it.apps }?.name,
+                folders = p.shown.folders.map { it.name },
+                current = p.shown.folders.firstOrNull { app in it.apps }?.name,
                 onPick = {
                     vm.moveApp(app, it)
                     moving = null

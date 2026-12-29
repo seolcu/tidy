@@ -182,7 +182,8 @@ screen takes ~15 s and each new folder ~10 s on the S24.
 The undo snapshot is the screen before the first run of a series that
 didn't finish (`lastRunFinished`): retrying an interrupted run must not
 replace it with the half-done state (that happened once and lost the
-user's original folders).
+user's original folders). A run with no steps leaves `lastRunFinished` as it
+was, for the same reason.
 
 ### Planning (`organize/`)
 
@@ -196,7 +197,9 @@ the preview's hand edits. `Planner.steps(current, target)` is the one diff
 for all of it: a folder survives when the target folder of the same name still
 holds all its apps (the rest are added); otherwise it's dissolved and
 remade -- unless a current folder holds exactly a wanted folder's apps,
-which is just renamed. Undo is `Planner.undoPlan(current, snapshot)`:
+which is just renamed. A step moves one icon per name, so a new folder needs
+two different names, and the preview shows `Planner.shown(current, target)`
+(what the steps will leave) rather than the target itself. Undo is `Planner.undoPlan(current, snapshot)`:
 `steps`, except that a one-app folder the run added to is left as is (Tidy
 can't make a one-app folder or take an app out of one), as long as every app
 `steps` would put back into a folder still gets there. When applying

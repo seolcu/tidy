@@ -92,6 +92,57 @@ class PlannerTest {
     }
 
     @Test
+    fun noFolderIsMadeForTwoAppsOfTheSameName() {
+        val current = DrawerLayout(
+            listOf(DrawerFolder("가", listOf("카카오톡", "토스")), DrawerFolder("나", listOf("카카오톡", "CU"))),
+            emptyList(),
+        )
+        val social: (String) -> Category? = { if (it == "카카오톡") SOCIAL else categoryOf(it) }
+        val target = Planner.edit(current, Planner.rebuild(current, social, nameOf), emptyMap(), emptyMap())
+        assertEquals(listOf(Step.Dissolve("가"), Step.Dissolve("나")), Planner.steps(current, target))
+
+        // The same for two copies outside any folder, as a run can leave them.
+        val loose = current.after(Planner.steps(current, target))
+        assertEquals(emptyList<Step>(), Planner.steps(loose, Planner.keepFolders(loose, social, nameOf)))
+    }
+
+    @Test
+    fun thePreviewShowsOnlyWhatTheStepsMake() {
+        val none = DrawerLayout(emptyList(), listOf("카카오톡", "토스", "카카오톡"))
+        val twice = DrawerLayout(listOf(DrawerFolder("소셜", listOf("카카오톡", "카카오톡"))), listOf("토스"))
+        val shownNone = Planner.shown(none, twice)
+        assertEquals(emptyList<DrawerFolder>(), shownNone.folders)
+        assertEquals(none.loose.sorted(), shownNone.loose.sorted())
+
+        // One icon per name goes into a folder: the other copy stays outside.
+        val three = DrawerLayout(emptyList(), listOf("카카오톡", "라인", "카카오톡"))
+        val new = DrawerLayout(listOf(DrawerFolder("소셜", listOf("카카오톡", "카카오톡", "라인"))), emptyList())
+        assertEquals(DrawerLayout(listOf(DrawerFolder("소셜", listOf("카카오톡", "라인"))), listOf("카카오톡")), Planner.shown(three, new))
+
+        // A folder of one that only gets a new name is still there.
+        val alone = DrawerLayout(listOf(DrawerFolder("혼자", listOf("카카오톡"))), listOf("카카오톡", "토스"))
+        assertEquals(listOf(Step.RenameFolder("혼자", "소셜")), Planner.steps(alone, twice))
+        assertEquals(
+            DrawerLayout(listOf(DrawerFolder("소셜", listOf("카카오톡"))), listOf("토스", "카카오톡")),
+            Planner.shown(alone, twice),
+        )
+    }
+
+    @Test
+    fun thePreviewKeepsEveryCopyOfAnAppMovedByHand() {
+        // A hand edit moves a name, and the target holds it just once after that.
+        val current = DrawerLayout(emptyList(), listOf("카카오톡", "토스", "카카오톡"))
+        val moved = Planner.edit(current, current, mapOf("카카오톡" to null), emptyMap())
+        assertEquals(current.loose.sorted(), Planner.shown(current, moved).loose.sorted())
+    }
+
+    @Test
+    fun thePreviewShowsTheTargetAsItIsWhenNamesDiffer() {
+        val target = Planner.edit(phone, Planner.rebuild(phone, categoryOf, nameOf), emptyMap(), emptyMap())
+        assertEquals(target, Planner.shown(phone, target))
+    }
+
+    @Test
     fun undoRestoresTheSnapshot() {
         val after = Planner.rebuild(phone, categoryOf, nameOf)
         val back = Planner.steps(after, phone)

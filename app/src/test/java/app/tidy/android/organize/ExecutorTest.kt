@@ -313,6 +313,20 @@ class ExecutorTest {
     }
 
     @Test
+    fun aRunWithNothingToDoLeavesAHalfDoneRunHalfDone() = runBlocking {
+        val nothing = Plan(emptyList())
+        val result = Executor(FakeDrawer(target)).run(nothing)
+        for (finishedBefore in listOf(false, true)) {
+            val finished = lastRunFinishedAfter(nothing, result) ?: finishedBefore
+            assertEquals(finishedBefore, finished)
+        }
+        // So the next run that does something still keeps the snapshot from before the one that stopped.
+        val finished = lastRunFinishedAfter(nothing, result) ?: false
+        assertEquals(before, snapshotToKeep(older = before, lastRunFinished = finished, current = target))
+        assertEquals(true, lastRunFinishedAfter(Plan(Planner.steps(before, target)), RunResult.Done))
+    }
+
+    @Test
     fun stopsAtTheFirstFailedStep() = runBlocking {
         val steps = Planner.steps(before, target)
         val bad = steps[1]

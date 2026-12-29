@@ -18,6 +18,7 @@ import app.tidy.android.organize.Plan
 import app.tidy.android.organize.Planner
 import app.tidy.android.organize.RunResult
 import app.tidy.android.organize.after
+import app.tidy.android.organize.lastRunFinishedAfter
 import app.tidy.android.organize.snapshotToKeep
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,7 +106,7 @@ class OrganizerService : AccessibilityService() {
             hideProgress()
             // Kept unless every step landed, so what didn't (an unsure step too) can be tried again.
             if (!saveUndo && result == RunResult.Done) settings.setUndoSnapshot(null)
-            settings.setLastRunFinished(result.finished)
+            lastRunFinishedAfter(plan, result)?.let { settings.setLastRunFinished(it) }
             // Each step was checked as it was done, so the outcome is known; after a
             // stop or failure, make the next run read the screen again.
             Organizer.setLastRead(if (result == RunResult.Done) current.after(steps) else null)

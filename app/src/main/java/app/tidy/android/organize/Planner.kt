@@ -195,7 +195,8 @@ object Planner {
      * that still holds all its apps (missing ones are moved in); any other
      * folder is dissolved and, if the target wants it, made again. Target
      * apps not on the phone are skipped, and a target folder left with one
-     * app isn't made (One UI folders need two). A folder with exactly the right apps under
+     * app isn't made (One UI folders need two -- of different names, as a step
+     * moves one icon per name). A folder with exactly the right apps under
      * another name is renamed instead, except to one of [notRenamed]. Order:
      * rename, dissolve, add, create.
      */
@@ -226,9 +227,27 @@ object Planner {
             val already = current.folder(goal.name)!!.apps.toSet()
             goal.apps.filter { it !in already }.takeIf { it.isNotEmpty() }?.let { Step.AddToFolder(it, goal.name) }
         }
-        val creates = wanted.filter { it.name !in kept && it.name !in renamedTo && it.apps.size >= 2 }
+        val creates = wanted.filter { it.name !in kept && it.name !in renamedTo && it.apps.distinct().size >= 2 }
             .map { Step.CreateFolder(it.name, it.apps) }
         return renames + dissolve + moves + creates
+    }
+
+    /**
+     * What the preview shows for [target]: the folders [steps] will leave, in
+     * [target]'s order, with every other app on the screen outside. It differs from
+     * [target] only where names repeat (Dual Messenger): a folder gets one icon
+     * per name, and one that would hold a single name isn't made.
+     */
+    fun shown(current: DrawerLayout, target: DrawerLayout): DrawerLayout {
+        val after = current.after(steps(current, target))
+        val folders = target.folders.mapNotNull { goal ->
+            val real = after.folder(goal.name) ?: return@mapNotNull null
+            goal.copy(apps = goal.apps.distinct().filter { it in real.apps })
+        }
+        val outside = current.allApps.toMutableList()
+        folders.forEach { folder -> folder.apps.forEach(outside::remove) }
+        val asInTarget = target.loose.filter(outside::remove)
+        return DrawerLayout(folders, asInTarget + outside)
     }
 
     /**

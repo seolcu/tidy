@@ -34,6 +34,13 @@ fun snapshotToKeep(older: DrawerLayout?, lastRunFinished: Boolean, current: Draw
     older.takeUnless { lastRunFinished } ?: current
 
 /**
+ * What to remember about whether the last run finished, after [plan] ran with
+ * [result]; null to leave it as it was. A run with nothing to do says nothing
+ * about an earlier one that stopped halfway.
+ */
+fun lastRunFinishedAfter(plan: Plan, result: RunResult): Boolean? = result.finished.takeIf { plan.steps.isNotEmpty() }
+
+/**
  * Runs a plan one step at a time and stops at the first step that doesn't
  * land -- carrying on from an unexpected screen could scatter apps -- or
  * when [shouldStop] turns true between steps.
