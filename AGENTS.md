@@ -202,7 +202,9 @@ can't make a one-app folder or take an app out of one), as long as every app
 `steps` would put back into a folder still gets there. When applying
 re-reads the screen, `Planner.rebase` carries a "keep" preview over to it:
 only the previewed moves that still fit. Labels can repeat (Dual Messenger),
-so count them, and don't move one that's ambiguous. One UI has no nested
+so count them, and don't move one that's ambiguous. A read shows two of a
+name in one place as one, and a step moves one icon per name; undo tells
+"read as one" from "uninstalled" by the installed app list. One UI has no nested
 folders and Tidy never makes any.
 
 ### App list

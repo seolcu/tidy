@@ -105,8 +105,11 @@ object Organizer {
         val service = OrganizerService.instance ?: return false
         if (busy) return false
         val snapshot = SettingsRepository(context).undoSnapshot.first() ?: return false
+        // Both copies of a Dual Messenger app count: the list covers every profile.
+        val apps = (context.applicationContext as TidyApplication).apps.apps.first { it != null }.orEmpty()
+        val installed = apps.groupingBy { it.label }.eachCount()
         stopRequested = false
-        service.organize(undoTo = snapshot) { current -> Planner.undoSteps(current, snapshot) }
+        service.organize(undoTo = snapshot) { current -> Planner.undoSteps(current, snapshot) { installed[it] ?: 0 } }
         return true
     }
 

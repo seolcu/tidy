@@ -285,6 +285,35 @@ class PlannerTest {
     }
 
     @Test
+    fun aOneAppFolderTheUserAddedToSinceThePreviewIsKept() {
+        // The preview empties 돈 (into a new folder, one of the user's, or none); CU was put in 돈 since.
+        for (folder in listOf("edu", "게임", null)) {
+            val emptied = Planner.edit(previewed, previewTarget, mapOf("토스" to folder), emptyMap())
+            assertEquals(null, emptied.folder("돈"))
+            val now = previewed.copy(folders = listOf(DrawerFolder("돈", listOf("토스", "CU")), previewed.folders[1]))
+            val result = applyLate(now, emptied)
+            assertEquals(now.folders, result.folders.take(2))
+            // The rest of the preview still happens.
+            assertEquals(listOf("해커스 토익", "해커스 MP3"), result.folder("edu")!!.apps)
+        }
+    }
+
+    @Test
+    fun aOneAppFolderIsNotDissolvedForANewFolderThatCannotBeMadeAnyMore() {
+        val before = DrawerLayout(
+            listOf(DrawerFolder("돈", listOf("토스")), DrawerFolder("책", listOf("리디"))),
+            listOf("해커스 토익", "해커스 MP3"),
+        )
+        val target = DrawerLayout(listOf(DrawerFolder("edu", listOf("해커스 토익", "해커스 MP3", "토스", "리디"))), emptyList())
+        // 토스 can't leave 돈 any more, and the other two were filed by hand: 리디 alone doesn't make a folder.
+        val now = DrawerLayout(
+            listOf(DrawerFolder("돈", listOf("토스", "CU")), DrawerFolder("책", listOf("리디")), DrawerFolder("공부", listOf("해커스 토익", "해커스 MP3"))),
+            emptyList(),
+        )
+        assertEquals(emptyList<Step>(), Planner.steps(now, Planner.rebase(before, target, now)))
+    }
+
+    @Test
     fun aOneAppFolderIsNotMade() {
         val target = DrawerLayout(listOf(DrawerFolder("x", listOf("토스", "Deleted"))), emptyList())
         assertTrue(Planner.steps(DrawerLayout(emptyList(), listOf("토스")), target).isEmpty())
