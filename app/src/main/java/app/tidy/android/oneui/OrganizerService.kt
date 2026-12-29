@@ -14,9 +14,9 @@ import app.tidy.android.data.NewAppMode
 import app.tidy.android.data.SettingsRepository
 import app.tidy.android.organize.DrawerLayout
 import app.tidy.android.organize.Executor
+import app.tidy.android.organize.Plan
 import app.tidy.android.organize.Planner
 import app.tidy.android.organize.RunResult
-import app.tidy.android.organize.Step
 import app.tidy.android.organize.after
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,8 +75,8 @@ class OrganizerService : AccessibilityService() {
         }
     }
 
-    /** Runs the steps [plan] makes for the current layout; [undoTo] is the snapshot when undoing, null for a run that can be undone. */
-    fun organize(undoTo: DrawerLayout? = null, plan: (current: DrawerLayout) -> List<Step>) {
+    /** Runs the plan [planFor] makes for the current layout; [undoTo] is the snapshot when undoing, null for a run that can be undone. */
+    fun organize(undoTo: DrawerLayout? = null, planFor: (current: DrawerLayout) -> Plan) {
         val saveUndo = undoTo == null
         scope.launch {
             val current = Organizer.freshRead() ?: run {
@@ -88,11 +88,12 @@ class OrganizerService : AccessibilityService() {
                 backToTidy()
                 return@launch
             }
-            val steps = plan(current)
+            val plan = planFor(current)
+            val steps = plan.steps
             val keepOlderSnapshot = settings.undoSnapshot.first() != null && !settings.lastRunFinished.first()
             if (saveUndo && steps.isNotEmpty() && !keepOlderSnapshot) settings.setUndoSnapshot(current)
             val result = Executor(drawer).run(
-                steps,
+                plan,
                 shouldStop = Organizer::consumeStop,
                 onProgress = { done, total ->
                     Organizer.setWork(Work.Organizing(done, total))
@@ -100,6 +101,7 @@ class OrganizerService : AccessibilityService() {
                 },
             )
             hideProgress()
+            // Kept unless every step landed: one that didn't (an unsure one too) can be tried again.
             if (!saveUndo && result == RunResult.Done) settings.setUndoSnapshot(null)
             settings.setLastRunFinished(result == RunResult.Done)
             // Each step was checked as it was done, so the outcome is known; after a

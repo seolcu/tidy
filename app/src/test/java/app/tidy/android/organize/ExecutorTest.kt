@@ -69,7 +69,7 @@ class ExecutorTest {
     @Test
     fun runningThePlanReachesTheTarget() = runBlocking {
         val drawer = FakeDrawer(before)
-        val result = Executor(drawer).run(Planner.steps(before, target))
+        val result = Executor(drawer).run(Plan(Planner.steps(before, target)))
         assertEquals(RunResult.Done, result)
         assertEquals(target.folders.map { it.name to it.apps.toSet() }, drawer.layout.folders.map { it.name to it.apps.toSet() })
         assertEquals(target.loose.toSet(), drawer.layout.loose.toSet())
@@ -79,29 +79,43 @@ class ExecutorTest {
     fun predictedLayoutMatchesWhatTheScreenEndsUpAs() = runBlocking {
         val steps = Planner.steps(before, target)
         val drawer = FakeDrawer(before)
-        Executor(drawer).run(steps)
+        Executor(drawer).run(Plan(steps))
         assertEquals(drawer.layout, before.after(steps))
     }
 
     @Test
     fun undoGetsBackToTheSnapshot() = runBlocking {
         val drawer = FakeDrawer(before)
-        Executor(drawer).run(Planner.steps(before, target))
-        Executor(drawer).run(Planner.steps(drawer.layout, before))
+        Executor(drawer).run(Plan(Planner.steps(before, target)))
+        Executor(drawer).run(Plan(Planner.steps(drawer.layout, before)))
         assertEquals(before.folders.map { it.name to it.apps.toSet() }, drawer.layout.folders.map { it.name to it.apps.toSet() })
     }
 
     /** Runs [steps] on a fake phone; every one has to land and no app may go missing. */
     private fun run(from: DrawerLayout, steps: List<Step>): DrawerLayout = runBlocking {
         val drawer = FakeDrawer(from)
-        assertEquals(RunResult.Done, Executor(drawer).run(steps))
+        assertEquals(RunResult.Done, Executor(drawer).run(Plan(steps)))
         assertEquals(from.allApps.sorted(), drawer.layout.allApps.sorted())
         assertEquals(drawer.layout, from.after(steps))
         drawer.layout
     }
 
     private fun organize(from: DrawerLayout, to: DrawerLayout) = run(from, Planner.steps(from, to))
-    private fun undo(from: DrawerLayout, snapshot: DrawerLayout) = run(from, Planner.undoSteps(from, snapshot))
+
+    /**
+     * Undoes on a fake phone that looks like [phone], planned on what a [read]
+     * makes of it. Everything sure has to land; [except] is the unsure step that doesn't.
+     */
+    private fun undo(phone: DrawerLayout, snapshot: DrawerLayout, read: DrawerLayout = phone, except: Step? = null): DrawerLayout = runBlocking {
+        val drawer = FakeDrawer(phone)
+        assertEquals(except?.let(RunResult::DoneExcept) ?: RunResult.Done, Executor(drawer).run(Planner.undoPlan(read, snapshot)))
+        assertEquals(phone.allApps.sorted(), drawer.layout.allApps.sorted())
+        drawer.layout
+    }
+
+    /** What reading [layout] gives: apps of the same name in one place are seen as one. */
+    private fun read(layout: DrawerLayout) =
+        DrawerLayout(layout.folders.map { it.copy(apps = it.apps.distinct()) }, layout.loose.distinct())
 
     @Test
     fun undoKeepsAOneAppFolderThatTheRunAddedTo() {
@@ -155,8 +169,8 @@ class ExecutorTest {
     fun undoGoesOnWhenOneOfTwoAppsOfTheSameNameIsGone() {
         val now = DrawerLayout(emptyList(), listOf("카카오톡", "텔레그램", "라인", "밴드", "체스", "바둑", "메모"))
         assertEquals(
-            listOf(DrawerFolder("대화", listOf("카카오톡", "텔레그램")), DrawerFolder("친구", listOf("라인", "밴드")), DrawerFolder("게임", listOf("체스", "바둑"))),
-            undo(now, twoCopies).folders,
+            setOf(DrawerFolder("대화", listOf("카카오톡", "텔레그램")), DrawerFolder("친구", listOf("라인", "밴드")), DrawerFolder("게임", listOf("체스", "바둑"))),
+            undo(now, twoCopies, except = Step.AddToFolder(listOf("카카오톡"), "친구")).folders.toSet(),
         )
     }
 
@@ -167,7 +181,7 @@ class ExecutorTest {
             listOf(DrawerFolder("대화", listOf("카카오톡", "텔레그램", "카카오톡")), DrawerFolder("친구", listOf("라인", "밴드"))),
             listOf("체스", "바둑", "메모"),
         )
-        val undone = undo(now, twoCopies)
+        val undone = undo(now, twoCopies, except = Step.AddToFolder(listOf("카카오톡"), "친구"))
         assertEquals(now.folders, undone.folders.take(2))
         assertEquals(setOf("체스", "바둑"), undone.folder("게임")!!.apps.toSet())
     }
@@ -183,7 +197,7 @@ class ExecutorTest {
             listOf(DrawerFolder("대화", listOf("카카오톡", "텔레그램")), DrawerFolder("친구", listOf("라인", "메모"))),
             emptyList(),
         )
-        assertEquals(now, undo(now, before))
+        assertEquals(now, undo(now, before, except = Step.AddToFolder(listOf("카카오톡"), "친구")))
     }
 
     @Test
@@ -197,28 +211,63 @@ class ExecutorTest {
             listOf(DrawerFolder("톡", listOf("카카오톡")), DrawerFolder("일", listOf("라인", "Gmail"))),
             listOf("카카오톡"),
         )
-        assertEquals(now.copy(folders = listOf(DrawerFolder("대화", listOf("카카오톡")), now.folders[1])), undo(now, before))
+        assertEquals(
+            now.copy(folders = listOf(DrawerFolder("대화", listOf("카카오톡")), now.folders[1])),
+            undo(now, before, except = Step.CreateFolder("친구", listOf("카카오톡", "라인"))),
+        )
     }
 
     @Test
     fun undoBringsBothCopiesBackWhenTheScreenReadsThemAsOne() {
-        // Side by side outside any folder, two icons of the same name are read as one.
-        val apart = organize(
-            twoCopies,
-            twoCopies.copy(folders = twoCopies.folders.map { it.copy(apps = it.apps - "카카오톡") }, loose = listOf("메모", "카카오톡")),
+        // Organizing stopped right after breaking up the folders: both copies are outside, read as one.
+        val pair = DrawerLayout(
+            listOf(DrawerFolder("대화", listOf("카카오톡", "텔레그램")), DrawerFolder("친구", listOf("카카오톡", "라인"))),
+            listOf("메모"),
         )
-        assertEquals(2, apart.loose.count { it == "카카오톡" })
-        val read = apart.copy(loose = apart.loose.distinct())
+        for (before in listOf(pair, twoCopies)) {
+            val phone = before.after(before.folders.map { Step.Dissolve(it.name) })
+            assertEquals(2, phone.loose.count { it == "카카오톡" })
+            val undone = undo(phone, before, read = read(phone))
+            assertEquals(true, Planner.isRestored(undone, before))
+            assertEquals(before.loose, undone.loose)
+        }
+    }
 
-        val drawer = FakeDrawer(apart)
-        val steps = Planner.undoSteps(read, twoCopies, installed = { if (it == "카카오톡") 2 else 1 })
-        assertEquals(RunResult.Done, runBlocking { Executor(drawer).run(steps) })
-        assertEquals(true, Planner.isRestored(drawer.layout, twoCopies))
-        // Not when the phone says one of them is gone.
-        assertEquals(
-            listOf(Step.AddToFolder(listOf("카카오톡"), "친구")),
-            Planner.undoSteps(read, twoCopies, installed = { 1 }),
+    @Test
+    fun undoDoesNotTurnAOneAppFolderIntoOneThatIsShortOfApps() {
+        val before = DrawerLayout(
+            listOf(DrawerFolder("대화", listOf("카카오톡", "텔레그램")), DrawerFolder("친구", listOf("카카오톡", "라인", "밴드")), DrawerFolder("일", listOf("라인"))),
+            emptyList(),
         )
+        // 일 now holds just what's seen of 친구, but it can't be made again.
+        val phone = DrawerLayout(listOf(DrawerFolder("일", listOf("라인", "밴드"))), listOf("카카오톡", "텔레그램", "카카오톡", "라인", "밴드"))
+        val undone = undo(phone, before, read = read(phone))
+        assertEquals(phone.folders.single(), undone.folder("일"))
+        assertEquals(setOf("카카오톡", "라인", "밴드"), undone.folder("친구")!!.apps.toSet())
+    }
+
+    @Test
+    fun undoBreaksUpAFolderOnlyOnceTheAppItIsShortOfIsInIt() {
+        val before = DrawerLayout(
+            listOf(DrawerFolder("대화", listOf("카카오톡", "텔레그램")), DrawerFolder("친구", listOf("카카오톡", "라인"))),
+            listOf("메모"),
+        )
+        // 친구 has 메모 in it, which can't be taken out without making 친구 again, and that takes the second 카카오톡.
+        val phone = DrawerLayout(listOf(DrawerFolder("친구", listOf("라인", "메모"))), listOf("카카오톡", "텔레그램", "카카오톡"))
+        assertEquals(
+            Plan(
+                sure = listOf(Step.CreateFolder("대화", listOf("카카오톡", "텔레그램"))),
+                unsure = listOf(
+                    Step.AddToFolder(listOf("카카오톡"), "친구"),
+                    Step.Dissolve("친구"),
+                    Step.CreateFolder("친구", listOf("카카오톡", "라인")),
+                ),
+            ),
+            Planner.undoPlan(read(phone), before),
+        )
+        val undone = undo(phone, before, read = read(phone))
+        assertEquals(true, Planner.isRestored(undone, before))
+        assertEquals(listOf("메모"), undone.loose)
     }
 
     @Test
@@ -238,8 +287,17 @@ class ExecutorTest {
         val steps = Planner.steps(before, target)
         val bad = steps[1]
         val drawer = FakeDrawer(before, failOn = bad)
-        val result = Executor(drawer).run(steps)
+        val result = Executor(drawer).run(Plan(steps))
         assertEquals(RunResult.Failed(bad, 1, steps.size), result)
+        assertEquals(listOf(steps[0]), drawer.done)
+    }
+
+    @Test
+    fun anUnsureStepThatFailsStillLeavesTheRestDone() = runBlocking {
+        val steps = Planner.steps(before, target)
+        val drawer = FakeDrawer(before, failOn = steps[1])
+        val result = Executor(drawer).run(Plan(sure = steps.take(1), unsure = steps.drop(1)))
+        assertEquals(RunResult.DoneExcept(steps[1]), result)
         assertEquals(listOf(steps[0]), drawer.done)
     }
 
@@ -247,7 +305,7 @@ class ExecutorTest {
     fun stopsWhenAsked() = runBlocking {
         val steps = Planner.steps(before, target)
         var calls = 0
-        val result = Executor(FakeDrawer(before)).run(steps, shouldStop = { calls++ == 2 })
+        val result = Executor(FakeDrawer(before)).run(Plan(steps), shouldStop = { calls++ == 2 })
         assertEquals(RunResult.Stopped(2, steps.size), result)
     }
 }

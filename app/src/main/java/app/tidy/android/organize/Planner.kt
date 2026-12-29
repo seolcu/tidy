@@ -196,9 +196,10 @@ object Planner {
      * folder is dissolved and, if the target wants it, made again. Target
      * apps not on the phone are skipped, and a target folder left with one
      * app isn't made (One UI folders need two). A folder with exactly the right apps under
-     * another name is renamed instead. Order: rename, dissolve, add, create.
+     * another name is renamed instead, except to one of [notRenamed]. Order:
+     * rename, dissolve, add, create.
      */
-    fun steps(current: DrawerLayout, target: DrawerLayout): List<Step> {
+    fun steps(current: DrawerLayout, target: DrawerLayout, notRenamed: Set<String> = emptySet()): List<Step> {
         val onPhone = current.allApps.toSet()
         val wanted = target.folders.map { it.copy(apps = it.apps.filter(onPhone::contains)) }
 
@@ -212,7 +213,7 @@ object Planner {
         val renamedTo = mutableSetOf<String>()
         for (folder in current.folders.filter { it.name !in kept }) {
             val goal = wanted.firstOrNull { w ->
-                w.name !in kept && w.name !in renamedTo && current.folder(w.name) == null &&
+                w.name !in kept && w.name !in renamedTo && w.name !in notRenamed && current.folder(w.name) == null &&
                     w.apps.size >= 2 && w.apps.toSet() == folder.apps.toSet()
             } ?: continue
             renames += Step.RenameFolder(folder.name, goal.name)
@@ -240,13 +241,20 @@ object Planner {
      * folder go back to it first.
      *
      * With several apps of the same name (Dual Messenger), folders can want more
-     * of them than there are to put back: one was uninstalled, or is in a folder
-     * that stays. The folders [steps] gets to last do without. [installed] is
-     * how many apps of a name the phone has, as the screen can show fewer.
+     * of them than the screen shows outside: one may be gone or in a folder that
+     * stays, or be there after all, as two in one place are read as one. Nothing
+     * tells which, so those folders are first put back without the app, and
+     * adding it is tried last ([Plan.unsure]).
      */
-    fun undoSteps(current: DrawerLayout, snapshot: DrawerLayout, installed: (String) -> Int = { 0 }): List<Step> {
-        val reachable = withinReach(current, snapshot, installed)
-        val plain = steps(current, reachable)
+    fun undoPlan(current: DrawerLayout, snapshot: DrawerLayout): Plan {
+        val onPhone = current.allApps.toSet()
+        val wanted = snapshot.copy(folders = snapshot.folders.map { it.copy(apps = it.apps.filter(onPhone::contains)) })
+        val short = shortFolders(current, wanted)
+        // The complete ones come first: a one-app folder has the first pick below.
+        val reachable = wanted.copy(folders = wanted.folders.filter { f -> short.none { it.goal === f } } + short.map { it.withoutMissing })
+
+        // Without renames the short ones take just the apps [shortFolders] found for them.
+        val plain = steps(current, reachable, notRenamed = short.map { it.goal.name }.toSet())
         val dissolved = plain.filterIsInstance<Step.Dissolve>().map { it.folder }.toSet()
         val filed = plain.flatMap { step ->
             when (step) {
@@ -256,62 +264,82 @@ object Planner {
             }
         }
 
-        /** How many icons named [app] are outside any folder and not needed by [plain], when the folders in [left] stay. */
-        fun spare(app: String, left: Set<String>): Int =
-            current.loose.count { it == app } - filed.count { it == app } +
+        /**
+         * How many icons named [app] are outside any folder and not needed by [plain],
+         * or by a folder that's only tried last, when the folders in [left] stay.
+         */
+        fun spare(app: String, left: Map<String, DrawerFolder>): Int =
+            current.loose.count { it == app } - filed.count { it == app } -
+                short.filter { it.onlyTried && it.withoutMissing !in left.values }.sumOf { f -> f.found.count { it == app } } +
                 current.folders.filter { it.name in dissolved && it.name !in left }.sumOf { f -> f.apps.count { it == app } }
 
-        val onPhone = current.allApps.toSet()
         val left = mutableMapOf<String, DrawerFolder>()
-        fun DrawerLayout.oneApp() = folders.map { it.copy(apps = it.apps.filter(onPhone::contains)) }.filter { it.apps.size == 1 }
-        // Folders that had just the one app come before those only [withinReach] cut down to one.
-        for (goal in reachable.oneApp().sortedBy { it !in snapshot.oneApp() }) {
+        for (goal in reachable.folders.filter { it.apps.size == 1 }) {
             val folder = current.folder(goal.name)
                 ?: current.folders.firstOrNull { snapshot.folder(it.name) == null && it.name !in left && it.apps == goal.apps }
                 ?: continue
-            if (folder.name in dissolved && folder.apps.all { spare(it, left.keys + folder.name) >= 0 }) left[folder.name] = goal
+            if (folder.name in dissolved && folder.apps.all { spare(it, left + (folder.name to goal)) >= 0 }) left[folder.name] = goal
         }
         val renames = left.filter { (name, goal) -> name != goal.name }.map { (name, goal) -> Step.RenameFolder(name, goal.name) }
         val adds = left.filter { (name, goal) -> goal.apps.single() !in current.folder(name)!!.apps }.values
             .groupBy { it.apps.single() }
             // Two folders can want apps of the same name: no more adds than there are icons.
-            .flatMap { (app, goals) -> goals.take(maxOf(0, spare(app, left.keys))) }
+            .flatMap { (app, goals) -> goals.take(maxOf(0, spare(app, left))) }
             .map { Step.AddToFolder(it.apps, it.name) }
-        return renames + plain.filterNot { it is Step.Dissolve && it.folder in left } + adds
+        val sure = renames + plain.filterNot { it is Step.Dissolve && it.folder in left } + adds
+        return Plan(sure, tries(current.after(sure), short))
     }
 
-    /** [snapshot] less the apps that [steps] would put into a folder with none of that name left outside one by then. */
-    private fun withinReach(current: DrawerLayout, snapshot: DrawerLayout, installed: (String) -> Int): DrawerLayout {
-        val snapshotCount = snapshot.allApps.groupingBy { it }.eachCount()
-        val shownCount = current.allApps.groupingBy { it }.eachCount()
-        var goal = snapshot
-        while (true) {
-            val plan = steps(current, goal)
-            val dissolved = plan.filterIsInstance<Step.Dissolve>().map { it.folder }
-            val outside = (current.loose + current.folders.filter { it.name in dissolved }.flatMap { it.apps }).groupingBy { it }.eachCount().toMutableMap()
-            // Apps of the same name in one place are read as one. If the snapshot had more of them
-            // and they're still installed, the rest are outside too: Tidy never puts two in one folder.
-            for ((app, count) in outside.toMap()) {
-                val unseen = minOf(snapshotCount[app] ?: 0, installed(app)) - shownCount.getValue(app)
-                if (unseen > 0) outside[app] = count + unseen
+    /** A folder [undoPlan] may not get complete: [step] would put apps into it, but only [found] are seen outside. */
+    private class ShortFolder(val goal: DrawerFolder, val step: Step, val found: List<String>, missing: List<String>, val sameName: Boolean) {
+        /** Too few apps seen to make it (again), or no telling it from another folder of its name. */
+        val onlyTried = step is Step.CreateFolder && (found.size < 2 || sameName)
+        val withoutMissing = goal.copy(apps = if (onlyTried && sameName) emptyList() else goal.apps.minusEach(missing))
+    }
+
+    /** The folders for which [steps] needs more apps of a name than are outside any folder by then, in its order. */
+    private fun shortFolders(current: DrawerLayout, wanted: DrawerLayout): List<ShortFolder> {
+        val plan = steps(current, wanted)
+        val dissolved = plan.filterIsInstance<Step.Dissolve>().map { it.folder }
+        val outside = (current.loose + current.folders.filter { it.name in dissolved }.flatMap { it.apps }).toMutableList()
+        val short = mutableListOf<ShortFolder>()
+        for (step in plan) {
+            val (name, apps) = when (step) {
+                is Step.AddToFolder -> step.folder to step.apps
+                is Step.CreateFolder -> step.name to step.apps
+                else -> continue
             }
-            val (folder, app) = plan.firstNotNullOfOrNull { step ->
-                val (folder, apps) = when (step) {
-                    is Step.AddToFolder -> step.folder to step.apps
-                    is Step.CreateFolder -> step.name to step.apps
-                    else -> return@firstNotNullOfOrNull null
+            val found = apps.filter(outside::remove)
+            if (found.size == apps.size) continue
+            val goal = wanted.folders.first { f -> f.name == name && f.apps.containsAll(apps) && short.none { it.goal === f } }
+            val sameName = wanted.folders.count { it.name == name } > 1 || current.folders.count { it.name == name } > 1
+            short += ShortFolder(goal, step, found, apps.minusEach(found), sameName)
+        }
+        return short
+    }
+
+    /**
+     * Completes the [short] folders on [from], if their apps turn out to be there.
+     * A folder that got to stay with other apps in it is broken up only once the
+     * missing apps are in it, so they're sure to be there to make it again.
+     */
+    private fun tries(from: DrawerLayout, short: List<ShortFolder>): List<Step> {
+        var now = from
+        return short.flatMap { s ->
+            val goal = s.goal
+            val folder = now.folder(goal.name)
+            val steps = if (folder == null || s.sameName) listOf(s.step) else buildList {
+                goal.apps.minusEach(folder.apps).takeIf { it.isNotEmpty() }?.let { add(Step.AddToFolder(it, goal.name)) }
+                if (!goal.apps.containsAll(folder.apps) && goal.apps.distinct().size >= 2) {
+                    add(Step.Dissolve(goal.name))
+                    add(Step.CreateFolder(goal.name, goal.apps))
                 }
-                apps.firstOrNull { app ->
-                    val left = outside[app] ?: 0
-                    outside[app] = left - 1
-                    left <= 0
-                }?.let { folder to it }
-            } ?: return goal
-            // Wanting less can also change what's dissolved, so look again.
-            val i = goal.folders.indexOfLast { it.name == folder && app in it.apps }
-            goal = goal.copy(folders = goal.folders.mapIndexed { j, f -> if (j == i) f.copy(apps = f.apps - app) else f })
+            }
+            steps.also { now = now.after(it) }
         }
     }
+
+    private fun List<String>.minusEach(apps: List<String>): List<String> = apps.fold(this) { rest, app -> rest - app }
 
     /** Whether [now] has the folders of [snapshot] exactly, as far as their apps are still on the phone. */
     fun isRestored(now: DrawerLayout, snapshot: DrawerLayout): Boolean {

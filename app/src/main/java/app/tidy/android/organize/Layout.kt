@@ -32,6 +32,11 @@ sealed interface Step {
     }
 }
 
+/** What to do on the apps screen: [sure], then [unsure], steps that may turn out not to be possible. */
+data class Plan(val sure: List<Step>, val unsure: List<Step> = emptyList()) {
+    val steps: List<Step> get() = sure + unsure
+}
+
 /**
  * The apps screen after [steps] -- what a run leaves behind, so it needn't
  * be read again (every step is checked on screen as it's done). A step moves

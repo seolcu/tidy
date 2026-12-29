@@ -123,6 +123,7 @@ fun HomeScreen(vm: TidyViewModel, serviceReady: Boolean, onPreview: () -> Unit, 
                                 else -> R.string.work_done
                             },
                         )
+                        is RunResult.DoneExcept -> stringResource(R.string.work_undone_partly)
                         is RunResult.Stopped -> stringResource(R.string.work_stopped, r.done, r.total)
                         is RunResult.Failed -> stringResource(R.string.work_failed, r.done + 1, r.total)
                     }

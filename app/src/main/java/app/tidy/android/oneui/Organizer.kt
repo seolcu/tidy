@@ -7,6 +7,7 @@ import app.tidy.android.data.AppEntry
 import app.tidy.android.data.SettingsRepository
 import app.tidy.android.domain.Category
 import app.tidy.android.organize.DrawerLayout
+import app.tidy.android.organize.Plan
 import app.tidy.android.organize.Planner
 import app.tidy.android.organize.RunResult
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +24,7 @@ sealed interface Work {
     data class Finished(
         val result: RunResult,
         val undo: Boolean,
-        /** An undo that couldn't bring back every folder as it was (see [Planner.undoSteps]). */
+        /** An undo that couldn't bring back every folder as it was (see [Planner.undoPlan]). */
         val partial: Boolean = false,
     ) : Work
     /** The apps screen couldn't be read (not One UI's, or it looked unexpected). */
@@ -96,7 +97,7 @@ object Organizer {
         val service = OrganizerService.instance ?: return false
         if (busy) return false
         stopRequested = false
-        service.organize { current -> Planner.steps(current, target(current)) }
+        service.organize { current -> Plan(Planner.steps(current, target(current))) }
         return true
     }
 
@@ -105,11 +106,8 @@ object Organizer {
         val service = OrganizerService.instance ?: return false
         if (busy) return false
         val snapshot = SettingsRepository(context).undoSnapshot.first() ?: return false
-        // Both copies of a Dual Messenger app count: the list covers every profile.
-        val apps = (context.applicationContext as TidyApplication).apps.apps.first { it != null }.orEmpty()
-        val installed = apps.groupingBy { it.label }.eachCount()
         stopRequested = false
-        service.organize(undoTo = snapshot) { current -> Planner.undoSteps(current, snapshot) { installed[it] ?: 0 } }
+        service.organize(undoTo = snapshot) { current -> Planner.undoPlan(current, snapshot) }
         return true
     }
 
